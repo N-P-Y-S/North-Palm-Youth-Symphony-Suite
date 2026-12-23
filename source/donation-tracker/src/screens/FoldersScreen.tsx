@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { formatCurrency, toISODate } from "../lib/format";
 import { t } from "../lib/i18n";
-import { fetchDonations, sortNewest } from "../lib/sheets";
+import { fetchDonations, isAcceptedSheetResponse, sortNewest } from "../lib/sheets";
 import { loadLocalDonations } from "../lib/storage";
 import type { DonationForm, DonationRecord, Lang, PaymentType } from "../lib/types";
 import { PAYMENT_TYPES } from "../lib/types";
@@ -40,9 +40,9 @@ export default function FoldersScreen({
     }
     try {
       const data = await fetchDonations(sheetUrl);
-      const title = data.sheetTitle || data.name;
-      if (!data.ok || !Array.isArray(data.donations)) throw new Error("bad payload");
-      if (title && title !== "NPYS Donation Tracker") throw new Error("unexpected sheet");
+      if (!isAcceptedSheetResponse(data) || !Array.isArray(data.donations)) {
+        throw new Error("bad payload");
+      }
       const remote = data.donations.map((d) => ({ ...d, local: false }));
       setDonations(sortNewest(remote));
       setUsedLocalFallback(false);

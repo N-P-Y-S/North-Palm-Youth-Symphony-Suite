@@ -1,12 +1,34 @@
 import type { DonationForm, DonationRecord } from "./types";
 import { formatAmountPlain, formatDateMDY, toISODate } from "./format";
 
+export const EXPECTED_SHEET_TITLE = "NPYS GROK BOT OFFICE ADMINISTRATOR";
+export const FALLBACK_SHEET_TITLE = "NPYS Donation Tracker";
+export const EXPECTED_TAB_NAME = "Donation Tracker";
+
 export interface SheetGetResponse {
   ok: boolean;
   name?: string;
   sheetTitle?: string;
+  tabName?: string;
   donations?: DonationRecord[];
   error?: string;
+}
+
+export interface SheetConnectionResult {
+  ok: boolean;
+  sheetTitle: string;
+  tabName: string;
+}
+
+export function sheetTitleFrom(data: SheetGetResponse | null | undefined): string {
+  return String(data?.sheetTitle || data?.name || "").trim();
+}
+
+export function isAcceptedSheetResponse(data: SheetGetResponse | null | undefined): boolean {
+  if (!data || data.ok !== true) return false;
+  const title = sheetTitleFrom(data);
+  if (title) return true;
+  return Array.isArray(data.donations);
 }
 
 export async function fetchDonations(url: string): Promise<SheetGetResponse> {
@@ -16,12 +38,15 @@ export async function fetchDonations(url: string): Promise<SheetGetResponse> {
   return data;
 }
 
-export async function testSheetConnection(url: string): Promise<boolean> {
+export async function testSheetConnection(url: string): Promise<SheetConnectionResult> {
   const data = await fetchDonations(url);
-  if (!data || data.ok !== true) return false;
-  const title = data.sheetTitle || data.name;
-  if (title && title !== "NPYS Donation Tracker") return false;
-  return Array.isArray(data.donations) && title === "NPYS Donation Tracker";
+  const sheetTitle = sheetTitleFrom(data);
+  const tabName = String(data.tabName || "").trim();
+  return {
+    ok: isAcceptedSheetResponse(data),
+    sheetTitle,
+    tabName,
+  };
 }
 
 export async function postDonation(url: string, form: DonationForm): Promise<void> {

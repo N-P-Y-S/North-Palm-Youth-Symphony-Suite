@@ -2,7 +2,8 @@
  * NPYS Donation Tracker — Google Apps Script Web App
  *
  * Setup:
- * 1. Create a Google Sheet and name it exactly: NPYS Donation Tracker
+ * 1. Use the Google Sheet named: NPYS GROK BOT OFFICE ADMINISTRATOR
+ *    The donations tab should be named: Donation Tracker
  * 2. Extensions → Apps Script, paste this file, save.
  * 3. Deploy → New deployment → Web app
  *    - Execute as: Me
@@ -10,7 +11,7 @@
  * 4. Copy the /exec URL into the NPYS Donation Tracker Settings screen.
  */
 
-const SHEET_TITLE = "NPYS Donation Tracker";
+const SHEET_TITLE = "NPYS GROK BOT OFFICE ADMINISTRATOR";
 const HEADERS = [
   "id",
   "timestamp",
@@ -26,11 +27,7 @@ const HEADERS = [
 
 function getSheet_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  let sheet = ss.getSheetByName(SHEET_TITLE);
-  if (!sheet) {
-    sheet = ss.getSheets()[0];
-    sheet.setName(SHEET_TITLE);
-  }
+  const sheet = ss.getSheetByName("Donation Tracker") || ss.getSheets()[0];
   if (sheet.getLastRow() === 0) {
     sheet.appendRow(HEADERS);
   } else {
@@ -60,6 +57,7 @@ function formatDate_(value) {
 }
 
 function doGet() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
   const sheet = getSheet_();
   const values = sheet.getDataRange().getValues();
   const donations = [];
@@ -85,6 +83,8 @@ function doGet() {
   return json_({
     ok: true,
     name: SHEET_TITLE,
+    sheetTitle: ss.getName() || SHEET_TITLE,
+    tabName: sheet.getName(),
     donations: donations,
   });
 }
@@ -107,7 +107,13 @@ function doPost(e) {
       data.paymentType || "",
       data.description || "",
     ]);
-    return json_({ ok: true, id: id, name: SHEET_TITLE });
+    return json_({
+      ok: true,
+      id: id,
+      name: SHEET_TITLE,
+      sheetTitle: SpreadsheetApp.getActiveSpreadsheet().getName() || SHEET_TITLE,
+      tabName: sheet.getName(),
+    });
   } catch (err) {
     return json_({ ok: false, error: String(err) });
   }

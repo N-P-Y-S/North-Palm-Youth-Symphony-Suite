@@ -30,7 +30,7 @@ if (filled !== DEFAULT_URL) errors.push(`settings URL mismatch: ${filled}`);
 await page.click("[data-testid=save-test-sheet]");
 await page.waitForTimeout(2500);
 const toast = await page.locator(".toast").allInnerTexts();
-if (!toast.some((t) => t.includes("Connected to NPYS Donation Tracker"))) {
+if (!toast.some((t) => t.includes("Connected to") && t.includes("NPYS GROK BOT OFFICE ADMINISTRATOR"))) {
   errors.push(`connection toast missing: ${toast.join(" | ")}`);
 }
 

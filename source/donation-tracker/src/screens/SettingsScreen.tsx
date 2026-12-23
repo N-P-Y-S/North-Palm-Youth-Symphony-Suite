@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { t } from "../lib/i18n";
-import { testSheetConnection } from "../lib/sheets";
+import { EXPECTED_TAB_NAME, testSheetConnection } from "../lib/sheets";
 import type { Lang, Theme } from "../lib/types";
 import APPS_SCRIPT from "../../google-apps-script/Code.gs?raw";
 
@@ -41,8 +41,14 @@ export default function SettingsScreen({
     }
     setTesting(true);
     try {
-      const ok = await testSheetConnection(url);
-      toast(ok ? t(lang, "connectionOk") : t(lang, "connectionFail"));
+      const result = await testSheetConnection(url);
+      if (result.ok) {
+        const title = result.sheetTitle || t(lang, "sheetExpected");
+        const tab = result.tabName || EXPECTED_TAB_NAME;
+        toast(`${t(lang, "connectionOk")} ${title} (${t(lang, "connectedTab")}: ${tab}).`);
+      } else {
+        toast(t(lang, "connectionFail"));
+      }
     } catch {
       toast(t(lang, "connectionFail"));
     } finally {
@@ -141,6 +147,7 @@ export default function SettingsScreen({
               onChange={(e) => setDraftUrl(e.target.value)}
             />
           </div>
+          <p className="note">{t(lang, "sheetExpected")}</p>
           <button
             className="primary-btn"
             type="button"
@@ -169,7 +176,7 @@ export default function SettingsScreen({
         </section>
 
         <p className="version" data-testid="version">
-          {t(lang, "version")} v1.0.0
+          {t(lang, "version")} v1.01
         </p>
       </div>
     </>
