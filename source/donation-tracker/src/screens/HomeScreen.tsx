@@ -1,5 +1,7 @@
+import type { MouseEvent } from "react";
 import { t } from "../lib/i18n";
 import { publicUrl } from "../lib/publicUrl";
+import { playClick } from "../lib/sounds";
 import type { Lang, Screen } from "../lib/types";
 
 interface Props {
@@ -7,14 +9,40 @@ interface Props {
   onOpen: (screen: Screen) => void;
 }
 
+const SUITE_HOME_HREF = "../";
+const BACK_HOME_DELAY_MS = 120;
+
 export default function HomeScreen({ lang, onOpen }: Props) {
+  const backToHome = t(lang, "backToHome");
+
+  const handleBackToHome = (event: MouseEvent<HTMLAnchorElement>) => {
+    event.preventDefault();
+    playClick();
+    window.setTimeout(() => {
+      window.location.assign(SUITE_HOME_HREF);
+    }, BACK_HOME_DELAY_MS);
+  };
+
   return (
     <>
       <div className="topbar">
-        <div className="brand-lockup">
-          <img className="mini-icon" src={publicUrl("icons/icon-192.png")} alt="" />
-          <h1>{t(lang, "appName")}</h1>
-        </div>
+        <a
+          className="icon-btn back-home-btn"
+          href={SUITE_HOME_HREF}
+          aria-label={backToHome}
+          title={backToHome}
+          data-testid="back-to-home"
+          onClick={handleBackToHome}
+        >
+          <BackChevron />
+          <img
+            className="suite-home-icon"
+            src={publicUrl("suite-home-icon.png")}
+            alt=""
+            width={28}
+            height={28}
+          />
+        </a>
         <button
           className="icon-btn"
           type="button"
@@ -55,6 +83,20 @@ export default function HomeScreen({ lang, onOpen }: Props) {
         </button>
       </div>
     </>
+  );
+}
+
+function BackChevron() {
+  return (
+    <svg className="back-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path
+        d="M14.5 5.5 8 12l6.5 6.5"
+        stroke="currentColor"
+        strokeWidth="2.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
   );
 }
 

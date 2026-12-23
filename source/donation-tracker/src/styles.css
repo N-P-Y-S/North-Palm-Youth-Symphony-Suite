@@ -90,37 +90,12 @@ button {
   margin-bottom: 14px;
 }
 
-.brand-lockup {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-
-.brand-lockup img.mini-icon {
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
-  box-shadow: 0 0 0 1px rgba(212, 175, 55, 0.55);
-}
-
-.brand-lockup h1,
 .screen-title,
 .card h2,
 .home-title {
   font-family: Cinzel, "Times New Roman", serif;
   letter-spacing: 0.04em;
   margin: 0;
-}
-
-.brand-lockup h1 {
-  font-size: 0.95rem;
-  font-weight: 600;
-  color: var(--royal-deep);
-}
-
-[data-theme="dark"] .brand-lockup h1 {
-  color: #e8d48b;
 }
 
 .icon-btn,
@@ -153,8 +128,47 @@ button {
   place-items: center;
 }
 
+.icon-btn:hover {
+  box-shadow: 0 12px 28px rgba(29, 75, 134, 0.18);
+}
+
+.icon-btn:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+
 [data-theme="dark"] .icon-btn {
   color: var(--gold);
+}
+
+[data-theme="dark"] .icon-btn:hover {
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+}
+
+a.icon-btn {
+  text-decoration: none;
+}
+
+.back-home-btn {
+  width: auto;
+  min-width: var(--tap);
+  padding: 0 10px 0 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.back-home-btn .back-chevron {
+  flex: none;
+}
+
+.back-home-btn .suite-home-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: block;
+  box-shadow: 0 0 0 1px rgba(212, 175, 55, 0.5);
 }
 
 .logo-card {
