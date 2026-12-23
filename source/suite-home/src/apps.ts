@@ -16,7 +16,7 @@ export const SUITE_APPS: SuiteApp[] = [
     nameKey: "donationTracker",
     href: "./donation-tracker/",
     icon: "donation-tracker-icon.png",
-    version: "v1.00",
+    version: "v1.03",
     liveUrl: "./donation-tracker/",
   },
 ];
