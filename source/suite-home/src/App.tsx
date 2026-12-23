@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import HomeScreen from "./screens/HomeScreen";
 import SettingsScreen from "./screens/SettingsScreen";
-import { loadLang, loadSound, loadTheme, saveLang, saveSound, saveTheme } from "./lib/storage";
+import { loadLang, loadSound, loadTheme, saveLang, saveSound, saveSuiteTheme, saveTheme } from "./lib/storage";
 import { playClick, preloadSounds, setSoundEnabled } from "./lib/sounds";
 import type { Lang, Screen, Theme } from "./lib/types";
 
@@ -17,7 +17,7 @@ export default function App() {
     document
       .querySelector('meta[name="theme-color"]')
       ?.setAttribute("content", theme === "dark" ? "#081525" : "#F7F4EC");
-    saveTheme(theme);
+    saveSuiteTheme(theme);
   }, [theme]);
 
   useEffect(() => {
@@ -84,6 +84,7 @@ export default function App() {
           }}
           onTheme={(next) => {
             click();
+            saveTheme(next);
             setTheme(next);
           }}
           onLang={(next) => {

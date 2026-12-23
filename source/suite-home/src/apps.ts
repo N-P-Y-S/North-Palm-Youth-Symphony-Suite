@@ -23,7 +23,7 @@ export const SUITE_APPS: SuiteApp[] = [
 
 export const COMING_SOON_SLOTS = 2;
 
-export const SUITE_VERSION = "v1.0.0";
+export const SUITE_VERSION = "v1.0.1";
 
 export const CANONICAL_SUITE_URL =
   "https://n-p-y-s.github.io/North-Palm-Youth-Symphony-Suite/";
