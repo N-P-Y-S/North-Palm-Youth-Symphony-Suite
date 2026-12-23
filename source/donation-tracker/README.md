@@ -20,11 +20,11 @@ npm run dev
 
 ## Google Sheets
 
-The app is preconfigured with the live **NPYS Donation Tracker** Apps Script web app URL, so Save and Folders work out of the box. You can still edit the URL in Settings and tap **Save & Test Connection**.
+The app is preconfigured with the live Apps Script web app URL for **NPYS GROK BOT OFFICE ADMINISTRATOR** (tab: `Donation Tracker`), so Save and Folders work out of the box. You can still edit the URL in Settings and tap **Save & Test Connection**.
 
 If you ever need to redeploy the script:
 
-1. Create a Google Sheet named `NPYS Donation Tracker`.
+1. Use the Google Sheet named `NPYS GROK BOT OFFICE ADMINISTRATOR` with a tab named `Donation Tracker`.
 2. Open Extensions → Apps Script and paste `google-apps-script/Code.gs`.
 3. Deploy as a web app (Execute as: Me, Access: Anyone).
 4. Paste the new `/exec` URL into Settings and tap **Save & Test Connection**.
