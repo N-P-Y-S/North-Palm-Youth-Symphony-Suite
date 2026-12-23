@@ -19,6 +19,7 @@ export default defineConfig({
         "sounds/*.mp3",
         "fonts/*.ttf",
         "icons/*.png",
+        "suite-home-icon.png",
       ],
       manifest: {
         name: "NPYS Donation Tracker",
