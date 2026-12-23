@@ -34,13 +34,12 @@ export default function HomeScreen({ lang, onOpen }: Props) {
           data-testid="back-to-home"
           onClick={handleBackToHome}
         >
-          <BackChevron />
           <img
             className="suite-home-icon"
             src={publicUrl("suite-home-icon.png")}
             alt=""
-            width={28}
-            height={28}
+            width={44}
+            height={44}
           />
         </a>
         <button
@@ -83,20 +82,6 @@ export default function HomeScreen({ lang, onOpen }: Props) {
         </button>
       </div>
     </>
-  );
-}
-
-function BackChevron() {
-  return (
-    <svg className="back-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path
-        d="M14.5 5.5 8 12l6.5 6.5"
-        stroke="currentColor"
-        strokeWidth="2.2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
   );
 }
 
