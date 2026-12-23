@@ -1,22 +1,25 @@
 import type { Lang, Theme } from "./types";
 
-/** Shared with Donation Tracker — keep keys and stored values identical. */
+/** Suite Home keeps its own theme so Donation Tracker's npys_theme cannot force Light Mode. */
 const KEYS = {
-  theme: "npys_theme",
+  suiteTheme: "npys_suite_theme",
+  trackerTheme: "npys_theme",
   lang: "npys_lang",
   sound: "npys_sound",
 } as const;
 
 export function loadTheme(): Theme {
-  const stored = localStorage.getItem(KEYS.theme);
-  if (stored === "light") return "light";
-  if (stored === "dark") return "dark";
-  // First-time Suite Home visitors see the approved dark navy/gold mockup.
-  return "dark";
+  return localStorage.getItem(KEYS.suiteTheme) === "light" ? "light" : "dark";
+}
+
+export function saveSuiteTheme(theme: Theme) {
+  localStorage.setItem(KEYS.suiteTheme, theme);
 }
 
 export function saveTheme(theme: Theme) {
-  localStorage.setItem(KEYS.theme, theme);
+  saveSuiteTheme(theme);
+  // Sync the explicit Suite Home choice forward to Donation Tracker.
+  localStorage.setItem(KEYS.trackerTheme, theme);
 }
 
 export function loadLang(): Lang {

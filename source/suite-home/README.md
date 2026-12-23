@@ -22,8 +22,9 @@ That builds the PWA and copies the static files to the repository root (`index.h
 
 ## Shared preferences
 
-Suite Home reads and writes the same `localStorage` keys as Donation Tracker:
+Suite Home keeps its own theme key so Donation Tracker's saved Light Mode cannot override the launcher:
 
-- `npys_theme` — `"light"` or `"dark"` (Suite Home defaults to `"dark"` when unset)
-- `npys_lang` — `"en"` or `"es"`
-- `npys_sound` — `"on"` or `"off"`
+- `npys_suite_theme` — `"light"` or `"dark"` (defaults to `"dark"` when unset)
+- `npys_theme` — written only when the user explicitly changes theme in Suite Home Settings, so the choice can sync forward to Donation Tracker
+- `npys_lang` — `"en"` or `"es"` (shared with Donation Tracker)
+- `npys_sound` — `"on"` or `"off"` (shared with Donation Tracker)
