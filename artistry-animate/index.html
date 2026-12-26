@@ -21,8 +21,8 @@
         document.documentElement.dataset.theme = "light";
       }
     </script>
-    <script type="module" crossorigin src="./assets/index-BcXTxZ7y.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-DsFgAzzY.css">
+    <script type="module" crossorigin src="./assets/index-DT14QNTO.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-CzpX6cpE.css">
   </head>
   <body>
     <div id="homeScreen" class="home-screen" data-testid="home-screen">
@@ -39,7 +39,7 @@
             <button type="button" id="homeSample" data-testid="home-sample">Try Sample Project</button>
             <button type="button" id="homeSettings" class="icon-btn home-gear" data-testid="home-settings" aria-label="Settings">⚙️</button>
           </div>
-          <p class="home-version" data-testid="home-version">v3.1</p>
+          <p class="home-version" data-testid="home-version">v3.2</p>
         </header>
 
         <section class="home-library" id="homeLibrary" data-testid="home-library">
@@ -119,6 +119,10 @@
             <label class="check">
               <input id="libraryWiggle" type="checkbox" />
               Wiggle Lines on library poses
+            </label>
+            <label class="wiggle-strength">Wiggle strength
+              <span class="opacity-ends"><span>Subtle</span><span>Strong</span></span>
+              <input id="libraryWiggleStrength" type="range" min="0.5" max="4" step="0.1" value="1.8" data-testid="library-wiggle-strength" />
             </label>
           </section>
 
@@ -262,7 +266,18 @@
           </div>
         </header>
         <div class="studio-body">
-          <canvas id="drawCanvas" width="800" height="800" data-testid="draw-canvas"></canvas>
+          <div class="draw-stage">
+            <div class="draw-zoom-bar" data-testid="draw-zoom-bar">
+              <button type="button" id="drawZoomOut" data-testid="draw-zoom-out" aria-label="Zoom out">−</button>
+              <span id="drawZoomLabel" data-testid="draw-zoom-label">100%</span>
+              <button type="button" id="drawZoomIn" data-testid="draw-zoom-in" aria-label="Zoom in">+</button>
+              <button type="button" id="drawZoomFit" data-testid="draw-zoom-fit">Fit</button>
+              <button type="button" id="toolHand" data-testid="tool-hand">Move</button>
+            </div>
+            <div class="draw-viewport" id="drawViewport" data-testid="draw-viewport">
+              <canvas id="drawCanvas" width="800" height="800" data-testid="draw-canvas"></canvas>
+            </div>
+          </div>
           <aside class="studio-tools" id="studioTools">
             <div class="draw-tools">
               <button type="button" id="toolPen" class="active" data-testid="tool-pen">Pen</button>
@@ -274,9 +289,16 @@
               <button type="button" id="drawUndo" data-testid="draw-undo" disabled>Undo</button>
               <button type="button" id="drawRedo" data-testid="draw-redo" disabled>Redo</button>
             </div>
+            <p class="hint">Colors</p>
             <div id="swatches" class="swatches"></div>
+            <div id="recentSwatches" class="swatches recent-swatches" data-testid="recent-swatches"></div>
+            <label class="opacity-row">Opacity
+              <span class="opacity-ends"><span>Light</span><span>Solid</span></span>
+              <input id="drawOpacity" type="range" min="5" max="100" value="100" data-testid="draw-opacity" />
+            </label>
             <p class="hint">Pen thickness</p>
             <div class="draw-tools" id="penSizes">
+              <button type="button" data-size="1" data-testid="pen-ultra-thin">Ultra-thin</button>
               <button type="button" data-size="3">Fine</button>
               <button type="button" data-size="8" class="active">Medium</button>
               <button type="button" data-size="16">Thick</button>
@@ -284,16 +306,22 @@
             </div>
             <p class="hint">Eraser thickness</p>
             <div class="draw-tools" id="eraserSizes">
+              <button type="button" data-size="2" data-testid="eraser-ultra-thin">Ultra-thin</button>
               <button type="button" data-size="8">Fine</button>
               <button type="button" data-size="16" class="active">Medium</button>
               <button type="button" data-size="28">Thick</button>
               <button type="button" data-size="44">Extra thick</button>
             </div>
+            <label class="check"><input id="pressureToggle" type="checkbox" checked data-testid="pressure-toggle" /> Pressure (stylus)</label>
             <div class="draw-tools">
               <button type="button" id="eraseAll" data-testid="erase-all">Erase All</button>
             </div>
             <label class="check"><input id="onionToggle" type="checkbox" /> Onion skin</label>
             <label class="check"><input id="drawWiggle" type="checkbox" /> Wiggle Lines</label>
+            <label class="wiggle-strength">Wiggle strength
+              <span class="opacity-ends"><span>Subtle</span><span>Strong</span></span>
+              <input id="drawWiggleStrength" type="range" min="0.5" max="4" step="0.1" value="1.8" data-testid="draw-wiggle-strength" />
+            </label>
             <div class="mouth-rig" data-testid="mouth-rig">
               <h2>Mouth Rig</h2>
               <p class="hint">Circle the mouth, tap +, then add more talking shapes. Use Edit on a card to change that mouth in place.</p>
@@ -366,7 +394,7 @@
     <div id="settingsModal" class="modal hidden" data-testid="settings-modal">
       <div class="modal-card settings-card" id="settingsCard">
         <h1>Settings</h1>
-        <p class="version-line" data-testid="settings-version">Artistry Animate v3.1</p>
+        <p class="version-line" data-testid="settings-version">Artistry Animate v3.2</p>
         <label class="choice">
           <input id="themeToggle" type="checkbox" data-testid="theme-toggle" />
           Dark mode
@@ -396,6 +424,25 @@
     </div>
 
     <div id="trackMenu" class="popover hidden" data-testid="track-menu"></div>
+    <div id="colorWheelOverlay" class="color-wheel-overlay hidden" data-testid="color-wheel-overlay">
+      <div class="color-wheel-card">
+        <h2>Pick any color</h2>
+        <p class="hint">Tap or drag on the circle. Use Light / Dark for skin tones, browns, and black.</p>
+        <div class="color-wheel-wrap">
+          <canvas id="colorWheel" width="420" height="420" data-testid="color-wheel"></canvas>
+          <div id="colorWheelPreview" class="color-wheel-preview" data-testid="color-wheel-preview"></div>
+        </div>
+        <label class="opacity-row">Light / Dark
+          <span class="opacity-ends"><span>Dark</span><span>Light</span></span>
+          <input id="colorBrightness" type="range" min="0" max="100" value="100" data-testid="color-brightness" />
+        </label>
+        <div class="draw-tools">
+          <button type="button" id="colorWheelDone" class="primary" data-testid="color-wheel-done">Use this color</button>
+          <button type="button" id="colorWheelClose" data-testid="color-wheel-close">Close</button>
+        </div>
+      </div>
+    </div>
+
     <div id="toast" class="toast hidden" data-testid="toast"></div>
     <div id="dragGhost" class="drag-ghost hidden" data-testid="drag-ghost"></div>
     <input id="renameInput" class="rename-input hidden" type="text" />

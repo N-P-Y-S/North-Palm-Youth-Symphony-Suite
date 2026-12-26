@@ -1,5 +1,6 @@
 import { uid } from "./ids";
 import type { Asset } from "./types";
+import { makeWiggleFrames as boilWiggleFrames } from "./wiggle";
 
 type PoseName =
   | "Neutral"
@@ -213,18 +214,14 @@ function poseComposite(pose: PoseSpec, seed: number, mouth: MouthName): string {
   return canvasToPng((ctx) => drawStick(ctx, pose, seed, mouth), 400, 520);
 }
 
-function poseAsset(pose: PoseSpec, wiggle: boolean): Asset {
+function poseAsset(pose: PoseSpec, _wiggle: boolean): Asset {
   const src = poseComposite(pose, 0, pose.mouth);
-  const frames = wiggle
-    ? [1, 2, 3].map((seed) => poseComposite(pose, seed, pose.mouth))
-    : undefined;
   const talking = pose.name === "Neutral" || pose.name === "Talking";
   return {
     id: uid("pose"),
     name: pose.name,
     kind: "pose",
     src,
-    frames,
     mouthRig: talking
       ? {
           region: { ...MOUTH_REGION },
@@ -315,23 +312,6 @@ export function findAsset(assets: Asset[], name: string): Asset {
   return found;
 }
 
-export function makeWiggleFrames(src: string): Promise<string[]> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => {
-      const frames = [1, 2, 3].map((seed) =>
-        canvasToPng((ctx) => {
-          ctx.clearRect(0, 0, img.width, img.height);
-          ctx.save();
-          ctx.translate(jitter(seed, 1), jitter(seed, 2));
-          ctx.rotate((jitter(seed, 3) * Math.PI) / 360);
-          ctx.drawImage(img, 0, 0);
-          ctx.restore();
-        }, img.width, img.height),
-      );
-      resolve(frames);
-    };
-    img.onerror = () => reject(new Error("Could not make wiggle frames"));
-    img.src = src;
-  });
+export async function makeWiggleFrames(src: string, strength?: number): Promise<string[]> {
+  return boilWiggleFrames(src, strength);
 }

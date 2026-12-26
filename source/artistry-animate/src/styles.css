@@ -507,14 +507,78 @@ html[data-theme="dark"] .stage-frame { background: #0d1620; }
 
 .swatches { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
 .swatch {
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0;
   border-radius: 50%;
   border: 2px solid #fff;
   box-shadow: 0 0 0 1px #c5d0dc;
   cursor: pointer;
 }
 .swatch.active { box-shadow: 0 0 0 2px var(--accent); }
+.swatch-custom {
+  background:
+    radial-gradient(circle at center, #fff 0 28%, transparent 29%),
+    conic-gradient(#e23b3b, #f0b429, #2f9e62, #2f6fed, #8b5cf6, #e23b3b);
+}
+.recent-swatches:empty { display: none; }
+.wiggle-strength { margin: 4px 0 8px; }
+.wiggle-strength input[type="range"] { width: 100%; min-height: 36px; }
+.opacity-row { margin: 8px 0; }
+.opacity-row input[type="range"] { width: 100%; min-height: 36px; }
+.opacity-ends {
+  display: flex;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+.color-wheel-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  display: grid;
+  place-items: center;
+  background: rgba(12, 22, 34, 0.45);
+  padding: 16px;
+}
+.color-wheel-card {
+  width: min(520px, 100%);
+  background: var(--panel);
+  border-radius: 18px;
+  padding: 16px;
+  box-shadow: 0 16px 40px var(--shadow);
+}
+.color-wheel-card h2 { margin: 0 0 6px; }
+.color-wheel-wrap {
+  position: relative;
+  width: min(420px, 78vw);
+  height: min(420px, 78vw);
+  margin: 8px auto 12px;
+}
+#colorWheel {
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+  border-radius: 50%;
+  cursor: crosshair;
+}
+.color-wheel-preview {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 28%;
+  height: 28%;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  border: 4px solid #fff;
+  box-shadow: 0 0 0 2px #1a1a1a, 0 8px 18px rgba(0,0,0,0.18);
+  pointer-events: none;
+  background: #1a1a1a;
+}
 .check, .choice, .panel label, .modal-card label, .studio-tools label {
   display: flex;
   gap: 8px;
@@ -663,9 +727,50 @@ input[type="text"], input[type="number"], select {
   grid-template-columns: minmax(0, 1fr) 344px;
   min-height: 0;
 }
+.draw-stage {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+  background: #d9e1ea;
+}
+.draw-zoom-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+.draw-zoom-bar button {
+  min-width: 48px;
+  min-height: 44px;
+  font-size: 20px;
+  font-weight: 700;
+}
+.draw-zoom-bar button.active { background: #e8f1ff; border-color: #9ec0f5; color: #17324d; }
+html[data-theme="dark"] .draw-zoom-bar button.active { background: #24384d; color: #e8eef5; }
+#drawZoomFit, #toolHand { font-size: 15px; min-width: 64px; }
+#drawZoomLabel {
+  min-width: 64px;
+  text-align: center;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.draw-viewport {
+  position: relative;
+  overflow: hidden;
+  min-width: 0;
+  min-height: 0;
+  touch-action: none;
+  background: #c5d0dc;
+}
 #drawCanvas {
-  width: 100%;
-  height: 100%;
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 800px;
+  height: 800px;
   background:
     linear-gradient(45deg, #f3f3f3 25%, transparent 25%) 0 0 / 16px 16px,
     linear-gradient(-45deg, #f3f3f3 25%, transparent 25%) 0 0 / 16px 16px,
@@ -673,6 +778,7 @@ input[type="text"], input[type="number"], select {
   touch-action: none;
   -webkit-user-select: none;
   user-select: none;
+  box-shadow: 0 8px 24px var(--shadow);
 }
 .studio-tools { overflow: auto; padding: 10px; border-left: 1px solid var(--line); }
 .studio-tools button, .studio-tools .file-btn { min-height: 36px; padding: 6px 10px; }
@@ -803,6 +909,6 @@ html[data-theme="dark"] .mouth-thumb { background: #1d2c3b; }
   .left-rail { border-right: 0; border-bottom: 1px solid var(--line); }
   .panel { border: 0; border-bottom: 1px solid var(--line); }
   .left-panel { border-bottom: 0; }
-  .studio-body { grid-template-columns: 1fr; }
+  .studio-body { grid-template-columns: 1fr; grid-template-rows: minmax(280px, 1fr) minmax(200px, 42%); }
   .home-actions { width: 100%; }
 }
