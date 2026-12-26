@@ -14,6 +14,7 @@ import type {
   V1Project,
   V2Project,
 } from "./migrate-types";
+import type { MouthSoundTag } from "./types";
 import { DEFAULT_TALK_SENSITIVITY } from "./types";
 
 function asInterp(easing: string | undefined): Interp {
@@ -87,6 +88,30 @@ function normalizeClip(track: Track, clip: Clip): void {
   }
 }
 
+function asMouthSound(value: unknown): MouthSoundTag {
+  if (value === "closed" || value === "oh" || value === "ah" || value === "ee" || value === "auto") return value;
+  return "auto";
+}
+
+function normalizeAssets(assets: Asset[] | undefined): Asset[] {
+  return (assets ?? []).map((asset) => {
+    if (!asset.mouthRig?.shapes) return asset;
+    return {
+      ...asset,
+      mouthRig: {
+        ...asset.mouthRig,
+        shapes: asset.mouthRig.shapes.map((shape) => ({
+          ...shape,
+          sound: asMouthSound(shape.sound),
+          offsetX: Number.isFinite(shape.offsetX) ? shape.offsetX : 0,
+          offsetY: Number.isFinite(shape.offsetY) ? shape.offsetY : 0,
+          scale: Number.isFinite(shape.scale) && Number(shape.scale) > 0 ? shape.scale : 1,
+        })),
+      },
+    };
+  });
+}
+
 function toV3(project: Omit<Project, "version" | "folderId"> & { version?: number; folderId?: string | null }): Project {
   const next: Project = {
     version: 3,
@@ -96,7 +121,7 @@ function toV3(project: Omit<Project, "version" | "folderId"> & { version?: numbe
     aspect: project.aspect === "portrait" ? "portrait" : "landscape",
     width: project.width || 1280,
     height: project.height || 720,
-    assets: project.assets ?? [],
+    assets: normalizeAssets(project.assets),
     tracks: ensureTracks(project.tracks),
     soundtrack: project.soundtrack ?? [],
     customSfx: project.customSfx ?? [],

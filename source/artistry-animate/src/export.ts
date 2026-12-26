@@ -37,6 +37,23 @@ async function scheduleClipAudio(
   scheduled.push(source);
 }
 
+export async function exportProjectFrame(
+  project: Project,
+  time: number,
+  kind: "jpeg" | "png",
+): Promise<{ blob: Blob; filename: string }> {
+  const canvas = document.createElement("canvas");
+  canvas.width = project.width;
+  canvas.height = project.height;
+  renderProject(canvas, project, time, null, false);
+  const mime = kind === "jpeg" ? "image/jpeg" : "image/png";
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob((value) => (value ? resolve(value) : reject(new Error("Frame export failed"))), mime, 0.92);
+  });
+  const safe = project.title.replace(/[^\w\-]+/g, "_") || "artistry-animate";
+  return { blob, filename: `${safe}-frame.${kind === "jpeg" ? "jpg" : "png"}` };
+}
+
 export async function exportProjectVideo(
   project: Project,
   onProgress: (value: number, label: string) => void,

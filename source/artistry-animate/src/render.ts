@@ -1,5 +1,7 @@
 import { amplitudeAt } from "./audio";
 import { cameraAtClip, defaultCamera, transformAt } from "./keyframes";
+import { mouthIndexFor as pickMouthIndex } from "./lipsync";
+import { drawMouthInRegion } from "./mouth-layout";
 import type { Asset, CameraState, Clip, MouthRig, Project, Track, Transform, TransitionKind } from "./types";
 import { TRANSITION_SEC } from "./types";
 
@@ -131,11 +133,7 @@ export function talkingAmplitude(project: Project, time: number): number {
 }
 
 export function mouthIndexFor(rig: MouthRig, project: Project, time: number): number {
-  if (rig.shapes.length <= 1) return 0;
-  const amp = talkingAmplitude(project, time);
-  if (amp < project.talkSensitivity) return 0;
-  const cycle = Math.floor(time / 0.11) % (rig.shapes.length - 1);
-  return cycle + 1;
+  return pickMouthIndex(rig, project, time, getAudioBuffer);
 }
 
 function adjacentPair(track: Track, clip: Clip): { prev: Clip | null; next: Clip | null } {
@@ -237,12 +235,16 @@ function drawMouthRig(
   const shape = rig.shapes[index] ?? rig.shapes[0];
   const mouth = shape ? getCachedImage(shape.src) : null;
   if (mouth) {
-    ctx.drawImage(
+    drawMouthInRegion(
+      ctx,
       mouth,
-      rig.region.x - body.width / 2,
-      rig.region.y - body.height / 2,
-      rig.region.w,
-      rig.region.h,
+      {
+        x: rig.region.x - body.width / 2,
+        y: rig.region.y - body.height / 2,
+        w: rig.region.w,
+        h: rig.region.h,
+      },
+      shape,
     );
   }
   return true;

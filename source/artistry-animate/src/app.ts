@@ -9,7 +9,7 @@ import {
   saveProject,
 } from "./db";
 import { DrawingPad } from "./drawing";
-import { exportProjectVideo } from "./export";
+import { exportProjectFrame, exportProjectVideo } from "./export";
 import { HistoryStack } from "./history";
 import { clamp, downloadBlob, formatTime, readFileAsDataUrl, uid } from "./ids";
 import {
@@ -66,6 +66,8 @@ import {
   type ShortcutMap,
   type ThemeName,
 } from "./settings";
+import { analyzeVisemeAt, mouthIndexFor, resetLipSyncState } from "./lipsync";
+import { attachScrollSlider, syncAllScrollSliders } from "./scroll-slider";
 import { makeWiggleFrames } from "./stick";
 import type {
   Aspect,
@@ -75,6 +77,7 @@ import type {
   CustomSfx,
   Folder,
   Interp,
+  MouthSoundTag,
   Project,
   SoundtrackItem,
   Track,
@@ -89,6 +92,7 @@ import {
   HANDLE_W,
   HEADER_H,
   LABEL_W,
+  MOUTH_SOUND_OPTIONS,
   PLAYHEAD_GRAB,
   ROW_H,
   SNAP_PX,
@@ -185,6 +189,7 @@ export function startApp(): void {
     assetId: "" as string,
     active: false,
     pointerId: -1,
+    suppressClick: false,
   };
 
   function duration(): number {
@@ -280,6 +285,7 @@ export function startApp(): void {
     cameraMode = false;
     $("btnCameraMode").classList.remove("active");
     history.reset();
+    resetLipSyncState();
     updateUndoButtons();
     preloadProject(project, () => {
       renderAll();
@@ -374,7 +380,7 @@ export function startApp(): void {
     card.dataset.assetId = asset.id;
     card.innerHTML = `<img alt="" src="${asset.src}" /><span>${asset.name}</span>`;
     card.addEventListener("click", () => {
-      if (libraryDrag.active) return;
+      if (libraryDrag.active || libraryDrag.suppressClick) return;
       selectedAssetId = asset.id;
       if (forStudio) {
         void pad.loadFromSrc(asset.src, asset.mouthRig ? { region: asset.mouthRig.region, shapes: asset.mouthRig.shapes } : null);
@@ -391,27 +397,55 @@ export function startApp(): void {
   }
 
   function startLibraryDrag(event: PointerEvent, asset: Asset): void {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
     selectedAssetId = asset.id;
     libraryDrag.assetId = asset.id;
     libraryDrag.active = false;
     libraryDrag.pointerId = event.pointerId;
+    libraryDrag.suppressClick = false;
     const startX = event.clientX;
     const startY = event.clientY;
+    const isMouse = event.pointerType === "mouse";
+    let holdReady = isMouse;
+    let cancelled = false;
+    const holdTimer = isMouse
+      ? 0
+      : window.setTimeout(() => {
+          holdReady = true;
+        }, 220);
+    const beginDrag = (ev: PointerEvent) => {
+      libraryDrag.active = true;
+      libraryDrag.suppressClick = true;
+      const ghost = $("dragGhost");
+      ghost.innerHTML = `<img alt="" src="${asset.src}" />`;
+      ghost.classList.remove("hidden");
+      ghost.style.left = `${ev.clientX}px`;
+      ghost.style.top = `${ev.clientY}px`;
+    };
     const move = (ev: PointerEvent) => {
-      if (ev.pointerId !== libraryDrag.pointerId) return;
-      if (!libraryDrag.active && Math.hypot(ev.clientX - startX, ev.clientY - startY) > 8) {
-        libraryDrag.active = true;
-        const ghost = $("dragGhost");
-        ghost.innerHTML = `<img alt="" src="${asset.src}" />`;
-        ghost.classList.remove("hidden");
+      if (ev.pointerId !== libraryDrag.pointerId || cancelled) return;
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (!libraryDrag.active) {
+        if (!isMouse && Math.abs(dy) > 10 && Math.abs(dy) >= Math.abs(dx)) {
+          cancelled = true;
+          libraryDrag.suppressClick = true;
+          window.clearTimeout(holdTimer);
+          return;
+        }
+        const horizontal = dx > 12 && Math.abs(dx) > Math.abs(dy) * 1.3;
+        const movedEnough = Math.hypot(dx, dy) > 8;
+        if ((isMouse && movedEnough) || horizontal || (holdReady && movedEnough)) beginDrag(ev);
       }
       if (libraryDrag.active) {
+        ev.preventDefault();
         const ghost = $("dragGhost");
         ghost.style.left = `${ev.clientX}px`;
         ghost.style.top = `${ev.clientY}px`;
       }
     };
     const up = (ev: PointerEvent) => {
+      window.clearTimeout(holdTimer);
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", up);
@@ -426,11 +460,22 @@ export function startApp(): void {
       }
       window.setTimeout(() => {
         libraryDrag.active = false;
+        libraryDrag.suppressClick = false;
       }, 0);
     };
-    window.addEventListener("pointermove", move);
+    window.addEventListener("pointermove", move, { passive: false });
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", up);
+  }
+
+  function bindScrollSliders(): void {
+    attachScrollSlider($("homeLibrary"), "home-library-scroll-slider");
+    attachScrollSlider($("leftPanel"), "library-scroll-slider");
+    attachScrollSlider($("rightPanel"), "inspector-scroll-slider");
+    attachScrollSlider($("studioTools"), "studio-scroll-slider");
+    attachScrollSlider($("settingsCard"), "settings-scroll-slider");
+    attachScrollSlider($("timelineScroll"), "timeline-scroll-slider");
+    syncAllScrollSliders();
   }
 
   function renderSfx(): void {
@@ -832,6 +877,7 @@ export function startApp(): void {
     renderTimeline();
     renderStage();
     updateUndoButtons();
+    requestAnimationFrame(() => syncAllScrollSliders());
   }
 
   function stopLiveAudio(): void {
@@ -1615,6 +1661,7 @@ export function startApp(): void {
     syncStudioChrome();
     renderMouthThumbs();
     renderLibrary();
+    requestAnimationFrame(() => syncAllScrollSliders());
   }
 
   function syncStudioChrome(): void {
@@ -1626,7 +1673,18 @@ export function startApp(): void {
     button("drawUndo").disabled = !pad.canUndo;
     button("drawRedo").disabled = !pad.canRedo;
     $("saveMouthShape").textContent =
-      pad.editingMouthIndex >= 0 ? `Update Mouth #${pad.editingMouthIndex + 1}` : "+";
+      pad.editingMouthIndex >= 0 ? `Update Mouth #${pad.editingMouthIndex + 1}` : "+ Save Mouth";
+    $("toolMouthJump").classList.toggle("active", tool === "lasso");
+    const transform = pad.currentMouthTransform();
+    input("mouthOffsetX").value = String(Math.round(transform.offsetX));
+    input("mouthOffsetY").value = String(Math.round(transform.offsetY));
+    input("mouthScale").value = String(transform.scale);
+    const canAdjust = pad.mouthShapes.length > 0 && (pad.editingMouthIndex >= 0 || pad.activeMouthIndex >= 0);
+    input("mouthOffsetX").disabled = !canAdjust;
+    input("mouthOffsetY").disabled = !canAdjust;
+    input("mouthScale").disabled = !canAdjust;
+    button("mouthResetTransform").disabled = !canAdjust;
+    button("mouthApplyAll").disabled = pad.mouthShapes.length < 2;
   }
 
   function renderMouthThumbs(): void {
@@ -1645,6 +1703,22 @@ export function startApp(): void {
       meta.className = "mouth-card-meta";
       const label = document.createElement("strong");
       label.textContent = editing ? `Editing Mouth #${index + 1}` : `Mouth #${index + 1}`;
+      const sound = document.createElement("select");
+      sound.className = "mouth-sound";
+      sound.dataset.testid = `mouth-sound-${index}`;
+      sound.title = "Sound tag for lip-sync";
+      for (const option of MOUTH_SOUND_OPTIONS) {
+        const item = document.createElement("option");
+        item.value = option.value;
+        item.textContent = option.label;
+        sound.append(item);
+      }
+      sound.value = shape.sound ?? "auto";
+      sound.addEventListener("click", (event) => event.stopPropagation());
+      sound.addEventListener("change", (event) => {
+        event.stopPropagation();
+        pad.setMouthSound(index, sound.value as MouthSoundTag);
+      });
       const actions = document.createElement("div");
       actions.className = "mouth-card-actions";
       const edit = document.createElement("button");
@@ -1667,7 +1741,7 @@ export function startApp(): void {
         pad.deleteMouthShape(index);
       });
       actions.append(edit, del);
-      meta.append(label, actions);
+      meta.append(label, sound, actions);
       thumb.append(img, meta);
       thumb.addEventListener("click", () => {
         void pad.editMouthShape(index);
@@ -1706,6 +1780,9 @@ export function startApp(): void {
     $("toolMouth").addEventListener("click", () => {
       pad.setTool("lasso");
     });
+    $("toolMouthJump").addEventListener("click", () => {
+      pad.setTool("lasso");
+    });
     $("penSizes").querySelectorAll("button").forEach((item) => {
       item.addEventListener("click", () => {
         pad.size = Number((item as HTMLButtonElement).dataset.size);
@@ -1731,8 +1808,34 @@ export function startApp(): void {
     $("saveMouthShape").addEventListener("click", () => {
       pad.saveMouthShape();
     });
+    const bindMouthSlider = (id: string, key: "offsetX" | "offsetY" | "scale") => {
+      const slider = input(id);
+      slider.addEventListener("pointerdown", () => pad.snapshot());
+      slider.addEventListener("input", () => {
+        void pad.setMouthTransform({ [key]: Number(slider.value) }, false);
+      });
+    };
+    bindMouthSlider("mouthOffsetX", "offsetX");
+    bindMouthSlider("mouthOffsetY", "offsetY");
+    bindMouthSlider("mouthScale", "scale");
+    $("mouthResetTransform").addEventListener("click", () => {
+      void pad.resetMouthTransform();
+    });
+    $("mouthApplyAll").addEventListener("click", () => {
+      pad.applyMouthTransformToAll();
+      toast("Applied this mouth position to every mouth");
+    });
     $("addMouthShape").addEventListener("click", () => {
       pad.clearMouthZone();
+    });
+    input("importMouthShapes").addEventListener("change", () => {
+      const files = Array.from(input("importMouthShapes").files ?? []);
+      input("importMouthShapes").value = "";
+      if (!files.length) return;
+      void pad.importMouthShapes(files).then((count) => {
+        if (!count) toast("Could not import those mouth images");
+        else toast(count === 1 ? "Imported 1 mouth shape" : `Imported ${count} mouth shapes`);
+      });
     });
     const saveAsset = async (overwrite: boolean) => {
       const kind = select("saveKind").value === "prop" ? "prop" : "pose";
@@ -1933,6 +2036,7 @@ export function startApp(): void {
     input("themeToggle").checked = theme === "dark";
     $("settingsModal").classList.remove("hidden");
     renderShortcuts();
+    requestAnimationFrame(() => syncAllScrollSliders());
   }
 
   function applySplit(height: number): void {
@@ -2024,6 +2128,7 @@ export function startApp(): void {
       empty.className = "hint";
       empty.textContent = "No saved animations in this folder yet.";
       grid.append(empty);
+      requestAnimationFrame(() => syncAllScrollSliders());
       return;
     }
     for (const summary of visible) {
@@ -2120,6 +2225,7 @@ export function startApp(): void {
         paintThumb();
       });
     }
+    requestAnimationFrame(() => syncAllScrollSliders());
   }
 
   async function openSaved(id: string): Promise<void> {
@@ -2154,6 +2260,7 @@ export function startApp(): void {
         tab.classList.add("active");
         document.querySelector(`.tab-panel[data-panel="${tab.dataset.tab}"]`)?.classList.add("active");
         if (tab.dataset.tab === "draw") openStudio();
+        requestAnimationFrame(() => syncAllScrollSliders());
       });
     });
     $("btnPlayPause").addEventListener("click", () => {
@@ -2211,11 +2318,18 @@ export function startApp(): void {
     document.addEventListener("click", (event) => {
       const target = event.target;
       if (!(target instanceof Node)) return;
-      if (!$("fileMenu").contains(target) && target !== $("btnFile")) $("fileMenu").classList.add("hidden");
+      if (!$("fileMenu").contains(target) && target !== $("btnFile")) {
+        $("fileMenu").classList.add("hidden");
+        $("fileExportMenu").classList.add("hidden");
+      }
+      if (!$("exportMenu").contains(target) && target !== $("btnExport")) $("exportMenu").classList.add("hidden");
+      if (!$("studioExportMenu").contains(target) && target !== $("btnStudioExport")) $("studioExportMenu").classList.add("hidden");
       if (!$("trackMenu").contains(target) && target !== timeline) $("trackMenu").classList.add("hidden");
       if (!$("transitionPopover").contains(target) && target !== timeline) $("transitionPopover").classList.add("hidden");
     });
     $("fileMenu").addEventListener("click", (event) => event.stopPropagation());
+    $("exportMenu").addEventListener("click", (event) => event.stopPropagation());
+    $("studioExportMenu").addEventListener("click", (event) => event.stopPropagation());
     $("menuSave").addEventListener("click", () => {
       $("fileMenu").classList.add("hidden");
       void saveNow(true);
@@ -2238,7 +2352,13 @@ export function startApp(): void {
       downloadBlob(blob, `${project.title.replace(/[^\w\-]+/g, "_") || "project"}.json`);
     });
     $("menuSettings").addEventListener("click", openSettings);
-    $("homeNew").addEventListener("click", () => $("newModal").classList.remove("hidden"));
+    const openNewProject = (aspect: Aspect) => {
+      const radio = document.querySelector(`input[name="aspect"][value="${aspect}"]`) as HTMLInputElement | null;
+      if (radio) radio.checked = true;
+      $("newModal").classList.remove("hidden");
+    };
+    $("homeNew").addEventListener("click", () => openNewProject("landscape"));
+    $("homeNewPortrait").addEventListener("click", () => openNewProject("portrait"));
     $("homeSample").addEventListener("click", () => setProject(createSampleProject()));
     $("homeSettings").addEventListener("click", openSettings);
     $("homeNewFolder").addEventListener("click", () => {
@@ -2259,6 +2379,7 @@ export function startApp(): void {
       theme = input("themeToggle").checked ? "dark" : "light";
       saveTheme(theme);
       applyTheme(theme);
+      document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "dark" ? "#081525" : "#f7f4ec");
       renderAll();
     });
     $("resetShortcuts").addEventListener("click", () => {
@@ -2308,7 +2429,13 @@ export function startApp(): void {
       parsed.id = uid("project");
       setProject(parsed);
     });
-    $("btnExport").addEventListener("click", async () => {
+    const closeExportMenus = () => {
+      $("fileMenu").classList.add("hidden");
+      $("fileExportMenu").classList.add("hidden");
+      $("exportMenu").classList.add("hidden");
+    };
+    const runVideoExport = async () => {
+      closeExportMenus();
       pause();
       $("exportModal").classList.remove("hidden");
       try {
@@ -2323,6 +2450,45 @@ export function startApp(): void {
         await new Promise((resolve) => window.setTimeout(resolve, 1200));
       }
       $("exportModal").classList.add("hidden");
+    };
+    const runFrameExport = async (kind: "jpeg" | "png") => {
+      closeExportMenus();
+      pause();
+      await preloadAudio();
+      await new Promise<void>((resolve) => preloadProject(project, () => resolve()));
+      const result = await exportProjectFrame(project, time, kind);
+      downloadBlob(result.blob, result.filename);
+    };
+    $("btnExport").addEventListener("click", (event) => {
+      event.stopPropagation();
+      $("fileMenu").classList.add("hidden");
+      $("exportMenu").classList.toggle("hidden");
+    });
+    $("menuExportToggle").addEventListener("click", () => {
+      $("fileExportMenu").classList.toggle("hidden");
+    });
+    document.querySelectorAll<HTMLButtonElement>("[data-export]").forEach((item) => {
+      item.addEventListener("click", () => {
+        const kind = item.dataset.export;
+        if (kind === "video") void runVideoExport();
+        else if (kind === "jpeg" || kind === "png") void runFrameExport(kind);
+      });
+    });
+    $("btnStudioExport").addEventListener("click", (event) => {
+      event.stopPropagation();
+      $("studioExportMenu").classList.toggle("hidden");
+    });
+    document.querySelectorAll<HTMLButtonElement>("[data-studio-export]").forEach((item) => {
+      item.addEventListener("click", () => {
+        const kind = item.dataset.studioExport as "jpeg" | "png" | "transparent";
+        $("studioExportMenu").classList.add("hidden");
+        const base = (input("saveName").value.trim() || "drawing").replace(/[^\w\-]+/g, "_") || "drawing";
+        void pad.exportImage(kind).then((blob) => {
+          const filename =
+            kind === "jpeg" ? `${base}.jpg` : kind === "transparent" ? `${base}-transparent.png` : `${base}.png`;
+          downloadBlob(blob, filename);
+        });
+      });
     });
     $("transitionPopover").querySelectorAll("button").forEach((item) => {
       item.addEventListener("click", () => {
@@ -2388,8 +2554,17 @@ export function startApp(): void {
 
   async function boot(): Promise<void> {
     applyTheme(theme);
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "dark" ? "#081525" : "#f7f4ec");
     const version = document.querySelector("[data-testid='settings-version']");
     if (version) version.textContent = `Artistry Animate ${APP_VERSION}`;
+    const homeVersion = document.querySelector("[data-testid='home-version']");
+    if (homeVersion) homeVersion.textContent = APP_VERSION;
+    (window as unknown as { __aaLipsync?: unknown }).__aaLipsync = {
+      analyzeVisemeAt,
+      setAudioBuffer,
+      mouthIndexFor: (rig: unknown, project: unknown, time: number) =>
+        mouthIndexFor(rig as never, project as never, time, getAudioBuffer),
+    };
     bindInspector();
     bindStage();
     bindTimeline();
@@ -2397,6 +2572,7 @@ export function startApp(): void {
     bindSoundtrack();
     bindChrome();
     bindSplit();
+    bindScrollSliders();
     await listProjectSummaries();
     showHome();
   }

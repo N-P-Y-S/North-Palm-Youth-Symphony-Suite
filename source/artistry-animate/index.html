@@ -6,15 +6,12 @@
       name="viewport"
       content="width=device-width, initial-scale=1, viewport-fit=cover"
     />
-    <meta name="theme-color" content="#17324d" />
+    <meta name="theme-color" content="#f7f4ec" />
     <meta
       name="description"
       content="Artistry Animate — a friendly storytime animation studio for stick-figure videos."
     />
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&display=swap" rel="stylesheet" />
     <title>Artistry Animate</title>
     <script>
       try {
@@ -27,28 +24,31 @@
   </head>
   <body>
     <div id="homeScreen" class="home-screen" data-testid="home-screen">
-      <div class="home-hero">
-        <img class="home-art" src="./splash-hero.svg" alt="Funny up-close portrait of the blue-shirt stick-figure hero" data-testid="home-art" />
-        <div class="home-copy">
+      <div class="home-shell">
+        <header class="home-hero">
+          <img class="home-emblem" src="./smiley-emblem.svg" alt="Cute smiling Artistry Animate emblem" data-testid="home-art" width="148" height="148" />
           <p class="home-kicker">Storytime animation studio</p>
           <h1 class="home-title" data-testid="home-title">Artistry Animate</h1>
-          <p class="home-sub">Make stick-figure cartoons with auto-keyframes, a tactile camera, talking mouths, and cartoon sound.</p>
+          <div class="home-rule" aria-hidden="true"></div>
+          <p class="home-sub">Draw characters, animate scenes, and lip-sync talking mouths.</p>
           <div class="home-actions">
-            <button type="button" id="homeNew" class="primary" data-testid="home-new">New Project</button>
+            <button type="button" id="homeNew" class="primary" data-testid="home-new">New Project 16:9</button>
+            <button type="button" id="homeNewPortrait" data-testid="home-new-portrait">New Project 9:16</button>
             <button type="button" id="homeSample" data-testid="home-sample">Try Sample Project</button>
-            <button type="button" id="homeSettings" class="icon-btn" data-testid="home-settings" aria-label="Settings">⚙️</button>
+            <button type="button" id="homeSettings" class="icon-btn home-gear" data-testid="home-settings" aria-label="Settings">⚙️</button>
           </div>
-        </div>
-      </div>
+          <p class="home-version" data-testid="home-version">v3.1</p>
+        </header>
 
-      <section class="home-library" data-testid="home-library">
-        <div class="home-library-head">
-          <h2>Saved Animations</h2>
-          <button type="button" id="homeNewFolder" data-testid="new-folder">New Folder</button>
-        </div>
-        <div id="folderTabs" class="folder-tabs" data-testid="folder-tabs"></div>
-        <div id="projectGrid" class="project-grid" data-testid="project-grid"></div>
-      </section>
+        <section class="home-library" id="homeLibrary" data-testid="home-library">
+          <div class="home-library-head">
+            <h2>Folders &amp; Saved Animations</h2>
+            <button type="button" id="homeNewFolder" data-testid="new-folder">New Folder</button>
+          </div>
+          <div id="folderTabs" class="folder-tabs" data-testid="folder-tabs"></div>
+          <div id="projectGrid" class="project-grid" data-testid="project-grid"></div>
+        </section>
+      </div>
     </div>
 
     <div id="app" class="hidden">
@@ -73,15 +73,31 @@
                 Import Backup
                 <input id="importJson" type="file" accept="application/json,.json" hidden />
               </label>
+              <div class="menu-export-group">
+                <button type="button" id="menuExportToggle" data-testid="menu-export">Export ▸</button>
+                <div id="fileExportMenu" class="file-submenu hidden" data-testid="file-export-menu">
+                  <button type="button" data-export="video" data-testid="export-full-video">Export Full Video</button>
+                  <button type="button" data-export="jpeg" data-testid="export-frame-jpeg">Export Frame JPEG</button>
+                  <button type="button" data-export="png" data-testid="export-frame-png">Export Frame PNG</button>
+                </div>
+              </div>
               <button type="button" id="menuSettings" data-testid="menu-settings">Settings</button>
             </div>
           </div>
-          <button type="button" id="btnExport" class="primary" data-testid="export-video">Export Video</button>
+          <div class="menu-wrap">
+            <button type="button" id="btnExport" class="primary" data-testid="export-video">Export ▾</button>
+            <div id="exportMenu" class="file-menu hidden" data-testid="export-dropdown">
+              <button type="button" data-export="video" data-testid="top-export-full-video">Export Full Video</button>
+              <button type="button" data-export="jpeg" data-testid="top-export-frame-jpeg">Export Frame JPEG</button>
+              <button type="button" data-export="png" data-testid="top-export-frame-png">Export Frame PNG</button>
+            </div>
+          </div>
         </div>
       </header>
 
       <main class="workspace">
-        <aside class="panel left-panel">
+        <aside class="left-rail">
+        <div class="panel left-panel" id="leftPanel">
           <div class="tabs" role="tablist">
             <button type="button" class="tab active" data-tab="library" data-testid="tab-library">Library</button>
             <button type="button" class="tab" data-tab="draw" data-testid="tab-draw">Draw</button>
@@ -148,6 +164,7 @@
             </label>
             <div id="soundtrackList" class="soundtrack-list" data-testid="soundtrack-list"></div>
           </section>
+        </div>
         </aside>
 
         <section class="stage-wrap">
@@ -170,7 +187,7 @@
           </div>
         </section>
 
-        <aside class="panel right-panel">
+        <aside class="panel right-panel" id="rightPanel">
           <h2>Selected clip</h2>
           <p id="selectionEmpty" class="hint">Tap a character, prop, photo, text, camera, or audio clip to edit it.</p>
           <div id="inspector" hidden>
@@ -230,11 +247,21 @@
       <div class="studio-card">
         <header class="studio-head">
           <h1>Drawing Studio</h1>
-          <button type="button" id="closeStudio" data-testid="close-studio">Close</button>
+          <div class="studio-head-actions">
+            <div class="menu-wrap">
+              <button type="button" id="btnStudioExport" data-testid="studio-export-btn">Export Image</button>
+              <div id="studioExportMenu" class="file-menu hidden" data-testid="studio-export-menu">
+                <button type="button" data-studio-export="jpeg" data-testid="studio-export-jpeg">Export JPEG</button>
+                <button type="button" data-studio-export="png" data-testid="studio-export-png">Export PNG</button>
+                <button type="button" data-studio-export="transparent" data-testid="studio-export-transparent">Export Transparent PNG</button>
+              </div>
+            </div>
+            <button type="button" id="closeStudio" data-testid="close-studio">Close</button>
+          </div>
         </header>
         <div class="studio-body">
           <canvas id="drawCanvas" width="800" height="800" data-testid="draw-canvas"></canvas>
-          <aside class="studio-tools">
+          <aside class="studio-tools" id="studioTools">
             <div class="draw-tools">
               <button type="button" id="toolPen" class="active" data-testid="tool-pen">Pen</button>
               <button type="button" id="toolEraser" data-testid="tool-eraser">Eraser</button>
@@ -269,8 +296,29 @@
               <h2>Mouth Rig</h2>
               <p class="hint">Circle the mouth, tap +, then add more talking shapes. Use Edit on a card to change that mouth in place.</p>
               <div class="draw-tools">
-                <button type="button" id="saveMouthShape" class="primary" data-testid="save-mouth">+</button>
+                <button type="button" id="toolMouthJump" data-testid="highlight-mouth">Highlight Mouth</button>
+                <button type="button" id="saveMouthShape" class="primary" data-testid="save-mouth">+ Save Mouth</button>
                 <button type="button" id="addMouthShape" data-testid="add-mouth">Add additional mouth shape</button>
+              </div>
+              <label class="file-btn wide" data-testid="import-mouths-label">
+                Import Mouth Shapes
+                <input id="importMouthShapes" type="file" accept="image/png,image/webp,image/svg+xml,image/*" multiple hidden data-testid="import-mouths" />
+              </label>
+              <p class="hint mouth-import-tip" data-testid="mouth-import-tip">Best with transparent 400×400 px PNGs (auto-fitted to your mouth box).</p>
+              <div id="mouthTransform" class="mouth-transform" data-testid="mouth-transform">
+                <label>Horizontal Position (X)
+                  <input id="mouthOffsetX" type="range" min="-48" max="48" step="1" value="0" data-testid="mouth-offset-x" />
+                </label>
+                <label>Vertical Position (Y)
+                  <input id="mouthOffsetY" type="range" min="-48" max="48" step="1" value="0" data-testid="mouth-offset-y" />
+                </label>
+                <label>Scale
+                  <input id="mouthScale" type="range" min="0.4" max="2" step="0.05" value="1" data-testid="mouth-scale" />
+                </label>
+                <div class="draw-tools">
+                  <button type="button" id="mouthResetTransform" data-testid="mouth-reset-transform">Reset</button>
+                  <button type="button" id="mouthApplyAll" data-testid="mouth-apply-all">Apply position to all mouths</button>
+                </div>
               </div>
               <div id="mouthThumbs" class="mouth-thumbs" data-testid="mouth-thumbs"></div>
             </div>
@@ -314,9 +362,9 @@
     </div>
 
     <div id="settingsModal" class="modal hidden" data-testid="settings-modal">
-      <div class="modal-card settings-card">
+      <div class="modal-card settings-card" id="settingsCard">
         <h1>Settings</h1>
-        <p class="version-line" data-testid="settings-version">Artistry Animate v3.0</p>
+        <p class="version-line" data-testid="settings-version">Artistry Animate v3.1</p>
         <label class="choice">
           <input id="themeToggle" type="checkbox" data-testid="theme-toggle" />
           Dark mode

@@ -1,4 +1,5 @@
-import type { MouthRegion, MouthShape } from "./types";
+import { drawMouthInRegion, mouthTransformOf, type MouthTransform } from "./mouth-layout";
+import type { MouthRegion, MouthShape, MouthSoundTag } from "./types";
 
 export type DrawTool = "pen" | "eraser" | "lasso" | "fill";
 
@@ -28,6 +29,9 @@ export class DrawingPad {
   private undoStack: StudioSnapshot[] = [];
   private redoStack: StudioSnapshot[] = [];
   private lasso: { x: number; y: number }[] = [];
+  private ghostImage: HTMLImageElement | null = null;
+  private onionImage: HTMLImageElement | null = null;
+  private activePointerId: number | null = null;
   color = "#1a1a1a";
   size = 8;
   onionSrc: string | null = null;
@@ -108,6 +112,34 @@ export class DrawingPad {
     return this.art.toDataURL("image/png");
   }
 
+  async exportImage(kind: "jpeg" | "png" | "transparent"): Promise<Blob> {
+    const canvas = document.createElement("canvas");
+    canvas.width = this.art.width;
+    canvas.height = this.art.height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Could not export drawing");
+    if (kind !== "transparent") {
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
+    if (this.ghostMouthSrc && this.mouthRegion) {
+      const ghost = await loadImage(this.ghostMouthSrc);
+      ctx.drawImage(ghost, this.mouthRegion.x, this.mouthRegion.y, this.mouthRegion.w, this.mouthRegion.h);
+    } else if (this.mouthRegion && this.mouthShapes.length && this.activeMouthIndex >= 0) {
+      const shape = this.mouthShapes[this.activeMouthIndex];
+      if (shape && this.editingMouthIndex < 0) {
+        const mouth = await loadImage(shape.src);
+        drawMouthInRegion(ctx, mouth, this.mouthRegion, shape);
+      }
+    }
+    ctx.drawImage(this.art, 0, 0);
+    const mime = kind === "jpeg" ? "image/jpeg" : "image/png";
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((value) => (value ? resolve(value) : reject(new Error("Could not export drawing"))), mime, 0.92);
+    });
+    return blob;
+  }
+
   async loadFromSrc(
     src: string,
     rig?: { region: MouthRegion; shapes: MouthShape[] } | null,
@@ -150,25 +182,116 @@ export class DrawingPad {
     return canvas.toDataURL("image/png");
   }
 
+  ensureMouthRegion(): MouthRegion {
+    if (this.mouthRegion) return this.mouthRegion;
+    const w = Math.round(this.art.width * 0.28);
+    const h = Math.round(this.art.height * 0.16);
+    this.mouthRegion = {
+      x: Math.round((this.art.width - w) / 2),
+      y: Math.round(this.art.height * 0.58),
+      w,
+      h,
+    };
+    return this.mouthRegion;
+  }
+
   saveMouthShape(): boolean {
     if (!this.mouthRegion) return false;
     this.snapshot();
     const src = this.extractRegion(this.mouthRegion);
     if (this.editingMouthIndex >= 0 && this.editingMouthIndex < this.mouthShapes.length) {
       const current = this.mouthShapes[this.editingMouthIndex]!;
-      this.mouthShapes[this.editingMouthIndex] = { ...current, src };
+      this.mouthShapes[this.editingMouthIndex] = { ...current, src, offsetX: 0, offsetY: 0, scale: 1 };
       this.activeMouthIndex = this.editingMouthIndex;
     } else {
       this.mouthShapes.push({
         id: `mouth_${Math.random().toString(36).slice(2, 9)}`,
         name: `Mouth ${this.mouthShapes.length + 1}`,
         src,
+        sound: "auto",
+        offsetX: 0,
+        offsetY: 0,
+        scale: 1,
       });
       this.activeMouthIndex = this.mouthShapes.length - 1;
       this.editingMouthIndex = -1;
     }
     this.notify();
     return true;
+  }
+
+  async importMouthShapes(files: File[]): Promise<number> {
+    const images = files.filter((file) => file.type.startsWith("image/") || /\.(png|webp|svg|jpe?g|gif)$/i.test(file.name));
+    if (!images.length) return 0;
+    this.snapshot();
+    const region = this.ensureMouthRegion();
+    let added = 0;
+    for (const file of images) {
+      const src = await fitMouthImage(file, region);
+      if (!src) continue;
+      const base = file.name.replace(/\.[^.]+$/, "").trim() || `Mouth ${this.mouthShapes.length + 1}`;
+      this.mouthShapes.push({
+        id: `mouth_${Math.random().toString(36).slice(2, 9)}`,
+        name: base.slice(0, 40),
+        src,
+        sound: "auto",
+        offsetX: 0,
+        offsetY: 0,
+        scale: 1,
+      });
+      added += 1;
+    }
+    if (added) this.activeMouthIndex = this.mouthShapes.length - 1;
+    this.editingMouthIndex = -1;
+    this.paint();
+    this.notify();
+    return added;
+  }
+
+  setMouthSound(index: number, sound: MouthSoundTag): void {
+    const shape = this.mouthShapes[index];
+    if (!shape) return;
+    this.snapshot();
+    this.mouthShapes[index] = { ...shape, sound };
+    this.notify();
+  }
+
+  currentMouthTransform(): MouthTransform {
+    const index = this.editingMouthIndex >= 0 ? this.editingMouthIndex : this.activeMouthIndex;
+    return mouthTransformOf(this.mouthShapes[index]);
+  }
+
+  async setMouthTransform(partial: Partial<MouthTransform>, record = true): Promise<void> {
+    const index = this.editingMouthIndex >= 0 ? this.editingMouthIndex : this.activeMouthIndex;
+    const shape = this.mouthShapes[index];
+    if (!shape) return;
+    if (record) this.snapshot();
+    const next = { ...mouthTransformOf(shape), ...partial };
+    this.mouthShapes[index] = { ...shape, ...next };
+    if (this.editingMouthIndex === index) await this.redrawEditingMouth();
+    this.notify();
+  }
+
+  async resetMouthTransform(): Promise<void> {
+    await this.setMouthTransform({ offsetX: 0, offsetY: 0, scale: 1 }, true);
+  }
+
+  applyMouthTransformToAll(): void {
+    const current = this.currentMouthTransform();
+    if (!this.mouthShapes.length) return;
+    this.snapshot();
+    this.mouthShapes = this.mouthShapes.map((shape) => ({ ...shape, ...current }));
+    this.notify();
+  }
+
+  private async redrawEditingMouth(): Promise<void> {
+    const shape = this.mouthShapes[this.editingMouthIndex];
+    if (!shape || !this.mouthRegion) return;
+    const img = await loadImage(shape.src);
+    const region = this.mouthRegion;
+    this.ctx.clearRect(region.x, region.y, region.w, region.h);
+    drawMouthInRegion(this.ctx, img, region, shape);
+    this.paint();
   }
 
   clearMouthZone(): void {
@@ -188,7 +311,7 @@ export class DrawingPad {
     this.snapshot();
     const region = this.mouthRegion;
     this.ctx.clearRect(region.x, region.y, region.w, region.h);
-    this.ctx.drawImage(img, region.x, region.y, region.w, region.h);
+    drawMouthInRegion(this.ctx, img, region, shape);
     this.activeMouthIndex = index;
     this.editingMouthIndex = index;
     this.ghostMouthSrc = null;
@@ -232,37 +355,23 @@ export class DrawingPad {
   }
 
   paint(): void {
+    const onion = this.onionOn ? this.cachedImage(this.onionSrc, "onion") : null;
+    const ghost = this.ghostMouthSrc ? this.cachedImage(this.ghostMouthSrc, "ghost") : null;
     this.view.clearRect(0, 0, this.canvas.width, this.canvas.height);
-    const finish = () => {
-      this.view.drawImage(this.art, 0, 0);
-      if (this.ghostMouthSrc && this.mouthRegion) {
-        const img = new Image();
-        img.onload = () => {
-          this.view.save();
-          this.view.globalAlpha = 0.28;
-          this.view.drawImage(img, this.mouthRegion!.x, this.mouthRegion!.y, this.mouthRegion!.w, this.mouthRegion!.h);
-          this.view.restore();
-          this.drawMouthOverlay();
-        };
-        img.src = this.ghostMouthSrc;
-        return;
-      }
-      this.drawMouthOverlay();
-    };
-    if (this.onionOn && this.onionSrc) {
-      const img = new Image();
-      img.onload = () => {
-        this.view.clearRect(0, 0, this.canvas.width, this.canvas.height);
-        this.view.save();
-        this.view.globalAlpha = 0.22;
-        this.view.drawImage(img, 0, 0, this.canvas.width, this.canvas.height);
-        this.view.restore();
-        finish();
-      };
-      img.src = this.onionSrc;
-      return;
+    if (onion) {
+      this.view.save();
+      this.view.globalAlpha = 0.22;
+      this.view.drawImage(onion, 0, 0, this.canvas.width, this.canvas.height);
+      this.view.restore();
     }
-    finish();
+    this.view.drawImage(this.art, 0, 0);
+    if (ghost && this.mouthRegion) {
+      this.view.save();
+      this.view.globalAlpha = 0.28;
+      this.view.drawImage(ghost, this.mouthRegion.x, this.mouthRegion.y, this.mouthRegion.w, this.mouthRegion.h);
+      this.view.restore();
+    }
+    this.drawMouthOverlay();
   }
 
   private capture(): StudioSnapshot {
@@ -293,6 +402,25 @@ export class DrawingPad {
 
   private notify(): void {
     this.onChange?.();
+  }
+
+  private cachedImage(src: string | null, kind: "ghost" | "onion"): HTMLImageElement | null {
+    if (!src) {
+      if (kind === "ghost") this.ghostImage = null;
+      else this.onionImage = null;
+      return null;
+    }
+    const current = kind === "ghost" ? this.ghostImage : this.onionImage;
+    if (current && current.dataset.src === src) {
+      return current.complete && current.naturalWidth > 0 ? current : null;
+    }
+    const img = new Image();
+    img.dataset.src = src;
+    img.onload = () => this.paint();
+    img.src = src;
+    if (kind === "ghost") this.ghostImage = img;
+    else this.onionImage = img;
+    return img.complete && img.naturalWidth > 0 ? img : null;
   }
 
   private drawMouthOverlay(): void {
@@ -328,7 +456,14 @@ export class DrawingPad {
     this.canvas.style.touchAction = "none";
     this.canvas.style.cursor = "crosshair";
     this.canvas.addEventListener("pointerdown", (event) => {
-      this.canvas.setPointerCapture(event.pointerId);
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+      event.preventDefault();
+      this.activePointerId = event.pointerId;
+      try {
+        this.canvas.setPointerCapture(event.pointerId);
+      } catch {
+        /* Some Android WebView builds reject capture for pen/touch. */
+      }
       const p = this.point(event);
       if (this.tool === "fill") {
         this.fillAt(p.x, p.y);
@@ -349,6 +484,8 @@ export class DrawingPad {
     });
     this.canvas.addEventListener("pointermove", (event) => {
       if (!this.drawing) return;
+      if (this.activePointerId !== null && event.pointerId !== this.activePointerId) return;
+      event.preventDefault();
       if (this.tool === "lasso") {
         this.lasso.push(this.point(event));
         this.paint();
@@ -361,7 +498,12 @@ export class DrawingPad {
         this.strokeTo(p.x, p.y);
       }
     });
-    const end = () => {
+    const end = (event: PointerEvent) => {
+      if (this.activePointerId !== null && event.pointerId !== this.activePointerId) return;
+      if (!this.drawing) {
+        this.activePointerId = null;
+        return;
+      }
       if (this.tool === "lasso" && this.lasso.length > 2) {
         const xs = this.lasso.map((p) => p.x);
         const ys = this.lasso.map((p) => p.y);
@@ -373,11 +515,13 @@ export class DrawingPad {
       }
       this.lasso = [];
       this.drawing = false;
+      this.activePointerId = null;
       this.paint();
       this.notify();
     };
     this.canvas.addEventListener("pointerup", end);
     this.canvas.addEventListener("pointercancel", end);
+    this.canvas.addEventListener("lostpointercapture", end);
   }
 
   private strokeTo(x: number, y: number): void {
@@ -547,4 +691,29 @@ function loadImage(src: string): Promise<HTMLImageElement> {
     img.onerror = () => reject(new Error("Could not load drawing"));
     img.src = src;
   });
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error ?? new Error("Could not read image"));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function fitMouthImage(file: File, region: MouthRegion): Promise<string> {
+  const src = await readFileAsDataUrl(file);
+  const img = await loadImage(src);
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(region.w));
+  canvas.height = Math.max(1, Math.round(region.h));
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return "";
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const scale = Math.min(canvas.width / Math.max(1, img.width), canvas.height / Math.max(1, img.height));
+  const w = img.width * scale;
+  const h = img.height * scale;
+  ctx.drawImage(img, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
+  return canvas.toDataURL("image/png");
 }
