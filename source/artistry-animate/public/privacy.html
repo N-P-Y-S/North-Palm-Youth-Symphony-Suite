@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#081525" />
+    <title>Privacy · Artistry Animate</title>
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <style>
+      @font-face {
+        font-family: "Cinzel";
+        src: url("./fonts/Cinzel.ttf") format("truetype");
+        font-weight: 600 700;
+        font-display: swap;
+      }
+      @font-face {
+        font-family: "Plus Jakarta Sans";
+        src: url("./fonts/PlusJakartaSans.ttf") format("truetype");
+        font-weight: 400 800;
+        font-display: swap;
+      }
+      * { box-sizing: border-box; }
+      html, body {
+        margin: 0;
+        min-height: 100%;
+        color: #f7f4ec;
+        font-family: "Plus Jakarta Sans", "Segoe UI", sans-serif;
+        background:
+          radial-gradient(90% 45% at 50% 0%, rgba(46, 102, 173, 0.38) 0%, rgba(46, 102, 173, 0) 70%),
+          radial-gradient(70% 35% at 100% 100%, rgba(212, 175, 55, 0.08) 0%, rgba(212, 175, 55, 0) 70%),
+          linear-gradient(180deg, #0b1a2e 0%, #081525 45%, #06101d 100%);
+      }
+      main {
+        width: min(760px, calc(100% - 32px));
+        margin: 28px auto 40px;
+        padding: 28px 26px 32px;
+        border-radius: 28px;
+        background: linear-gradient(180deg, rgba(18, 36, 61, 0.92), rgba(14, 28, 48, 0.92));
+        border: 1px solid rgba(232, 212, 139, 0.28);
+        box-shadow: 0 14px 34px rgba(0, 0, 0, 0.35);
+      }
+      h1 {
+        font-family: Cinzel, "Times New Roman", serif;
+        letter-spacing: 0.12em;
+        font-size: clamp(1.6rem, 4vw, 2.2rem);
+        margin: 0 0 8px;
+        background: linear-gradient(180deg, #f9edbe 0%, #e8d48b 45%, #d4af37 100%);
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+      }
+      .kicker {
+        margin: 0 0 18px;
+        color: #9fb2cc;
+        font-weight: 700;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+        font-size: 0.78rem;
+      }
+      p, li { line-height: 1.55; color: #d5deea; }
+      a { color: #e8d48b; }
+      .back {
+        display: inline-block;
+        margin-top: 18px;
+        padding: 10px 16px;
+        border-radius: 19px;
+        border: 1px solid rgba(232, 212, 139, 0.45);
+        color: #e8d48b;
+        text-decoration: none;
+        font-weight: 700;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <p class="kicker">Artistry Animate</p>
+      <h1>Privacy</h1>
+      <p>Artistry Animate is a free animation tool that runs in your web browser. It was made by Victor Fernandez.</p>
+      <p>The app has no servers of its own and does not collect your data.</p>
+      <p>If you sign in with Google, Artistry Animate asks only for the <strong>drive.file</strong> permission. That lets it create, read, and update the Artistry Animate files it made in your own Google Drive, and nothing else. It cannot see the rest of your Drive.</p>
+      <p>Sign-in tokens stay in your browser. They are not shared or sold.</p>
+      <p>You can turn off access at any time: <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.</p>
+      <p>Questions: <a href="mailto:artisticdirector@npys.org">artisticdirector@npys.org</a>.</p>
+      <a class="back" href="./">Back to Artistry Animate</a>
+    </main>
+  </body>
+</html>

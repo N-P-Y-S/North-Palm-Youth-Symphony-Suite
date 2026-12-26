@@ -1,45 +1,33 @@
 # Cloud save setup (Google Drive)
 
-Artistry Animate can save each project to the signed-in person’s Google Drive in:
+Artistry Animate saves each project to the signed-in person’s Google Drive in:
 
 `Artistry Animate / <Project Name> /`
 
-This is optional. Until a client ID is pasted in, the app still works fully on the device.
+## Current Google Cloud app
 
-## 1. Create a Google Cloud project
+- Project: `artistry-animate`
+- OAuth Web client ID (public): `693411133589-af0dhqkrgnd4toup3rhnslh9km52018k.apps.googleusercontent.com`
+- Scope: `https://www.googleapis.com/auth/drive.file` only
+- Authorized JavaScript origins:
+  - `https://n-p-y-s.github.io`
+  - `http://localhost:5173`
+  - `http://localhost:5175` (this app’s `npm run dev` port)
 
-1. Open [Google Cloud Console](https://console.cloud.google.com/).
-2. Create a project (for example `Artistry Animate`).
-3. Enable the **Google Drive API** for that project.
+The client ID is already set in `source/artistry-animate/src/cloud-config.ts`.
 
-## 2. OAuth consent screen
+Public policy pages (needed for Google to publish the OAuth app):
 
-1. Open **APIs & Services → OAuth consent screen**.
-2. User type: **External**.
-3. App name: `Artistry Animate`.
-4. Add the scope `https://www.googleapis.com/auth/drive.file` only.
-5. Set publishing status to **Published** (In production).  
-   `drive.file` is a non-sensitive scope, so Google verification is not required for this use.
+- Privacy: https://n-p-y-s.github.io/North-Palm-Youth-Symphony-Suite/artistry-animate/privacy.html
+- Terms: https://n-p-y-s.github.io/North-Palm-Youth-Symphony-Suite/artistry-animate/terms.html
 
-## 3. Web client ID
+## If you ever need to recreate the client
 
-1. Open **APIs & Services → Credentials → Create credentials → OAuth client ID**.
-2. Application type: **Web application**.
-3. Authorized JavaScript origins:
-   - `https://n-p-y-s.github.io`
-   - `http://localhost:5173`
-   - `http://localhost:5175` (this app’s `npm run dev` port)
-4. Copy the client ID (it looks like `123456789-abc.apps.googleusercontent.com`).
-
-## 4. Paste the client ID
-
-Open `source/artistry-animate/src/cloud-config.ts` and set:
-
-```ts
-export const GOOGLE_CLIENT_ID = "YOUR_CLIENT_ID.apps.googleusercontent.com";
-```
-
-Then rebuild and publish:
+1. Open [Google Cloud Console](https://console.cloud.google.com/) and select project `artistry-animate`.
+2. Enable the **Google Drive API**.
+3. OAuth consent screen: **External**, app name `Artistry Animate`, add the privacy and terms URLs above, scope `drive.file` only, then **Publish**.
+4. Create an OAuth **Web application** client with the JavaScript origins listed above.
+5. Paste the new client ID into `src/cloud-config.ts`, then:
 
 ```bash
 cd source/artistry-animate

@@ -7,7 +7,7 @@
  *
  * Setup steps: see CLOUD_SETUP.md in this folder.
  */
-export const GOOGLE_CLIENT_ID = "";
+export const GOOGLE_CLIENT_ID = "693411133589-af0dhqkrgnd4toup3rhnslh9km52018k.apps.googleusercontent.com";
 
 /** Non-sensitive: the app only sees files it created. */
 export const DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file";

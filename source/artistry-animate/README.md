@@ -24,4 +24,4 @@ That writes the production files to `artistry-animate/` at the repository root. 
 
 ## Cloud save
 
-Projects can sync to Google Drive under `Artistry Animate / <Project Name> /`. Paste a Web client ID into `src/cloud-config.ts` after following `CLOUD_SETUP.md`. Until then the app stays fully local and the Home Screen says “Cloud save is being set up”.
+Projects can sync to Google Drive under `Artistry Animate / <Project Name> /`. The Web client ID lives in `src/cloud-config.ts`. Setup notes are in `CLOUD_SETUP.md`. Privacy and Terms pages are published as `privacy.html` and `terms.html`.

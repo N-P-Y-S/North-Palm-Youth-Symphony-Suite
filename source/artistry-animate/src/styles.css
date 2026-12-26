@@ -246,6 +246,20 @@ html[data-theme="dark"] .cloud-setup-note { color: #e8d48b; }
 }
 #homeCloudEmail { font-weight: 700; }
 .home-cloud-library { max-height: none; }
+.home-footer {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  padding: 4px 0 8px;
+  font-size: 0.92rem;
+  font-weight: 700;
+}
+.home-footer a {
+  color: #1d4b86;
+  text-decoration: none;
+}
+html[data-theme="dark"] .home-footer a { color: #e8d48b; }
+.home-footer a:hover { text-decoration: underline; }
 .menu-cloud-group {
   display: grid;
   gap: 4px;
