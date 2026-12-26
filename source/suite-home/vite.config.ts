@@ -58,6 +58,8 @@ export default defineConfig({
         navigateFallbackDenylist: [
           /^\/North-Palm-Youth-Symphony-Suite\/donation-tracker/,
           /\/donation-tracker(\/|$)/,
+          /^\/North-Palm-Youth-Symphony-Suite\/artistry-animate/,
+          /\/artistry-animate(\/|$)/,
         ],
       },
     }),
