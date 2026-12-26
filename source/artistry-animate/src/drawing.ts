@@ -13,27 +13,56 @@ interface StudioSnapshot {
   tool: DrawTool;
 }
 
+interface PointerSample {
+  x: number;
+  y: number;
+  pressure: number;
+  pointerType: string;
+}
+
 const HISTORY_LIMIT = 32;
 const FILL_TOLERANCE = 56;
 const FILL_FRINGE = 108;
+const MAX_ZOOM = 8;
+const MIN_OPACITY = 0.05;
 
 export class DrawingPad {
   readonly canvas: HTMLCanvasElement;
+  readonly viewport: HTMLElement;
   private view: CanvasRenderingContext2D;
   private art: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
+  private stroke: HTMLCanvasElement;
+  private strokeCtx: CanvasRenderingContext2D;
+  private preview: HTMLCanvasElement;
+  private previewCtx: CanvasRenderingContext2D;
   private drawing = false;
+  private stroking = false;
   private tool: DrawTool = "pen";
   private lastX = 0;
   private lastY = 0;
+  private lastWidth = 8;
   private undoStack: StudioSnapshot[] = [];
   private redoStack: StudioSnapshot[] = [];
   private lasso: { x: number; y: number }[] = [];
   private ghostImage: HTMLImageElement | null = null;
   private onionImage: HTMLImageElement | null = null;
   private activePointerId: number | null = null;
+  private pointers = new Map<number, { x: number; y: number; type: string }>();
+  private panning = false;
+  private pinching = false;
+  private panLastX = 0;
+  private panLastY = 0;
+  private pinchStartDist = 0;
+  private pinchStartZoom = 1;
+  private pinchWorldX = 0;
+  private pinchWorldY = 0;
+  private spacePan = false;
   color = "#1a1a1a";
   size = 8;
+  opacity = 1;
+  pressureEnabled = true;
+  handMode = false;
   onionSrc: string | null = null;
   onionOn = false;
   lastSavedSrc: string | null = null;
@@ -43,9 +72,16 @@ export class DrawingPad {
   activeMouthIndex = -1;
   editingMouthIndex = -1;
   onChange: (() => void) | null = null;
+  onViewChange: (() => void) | null = null;
+  zoom = 1;
+  panX = 0;
+  panY = 0;
+  fitScale = 1;
+  fitted = true;
 
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement, viewport: HTMLElement) {
     this.canvas = canvas;
+    this.viewport = viewport;
     const view = canvas.getContext("2d");
     if (!view) throw new Error("Drawing canvas unavailable");
     this.view = view;
@@ -55,8 +91,21 @@ export class DrawingPad {
     const ctx = this.art.getContext("2d", { willReadFrequently: true });
     if (!ctx) throw new Error("Drawing buffer unavailable");
     this.ctx = ctx;
+    this.stroke = document.createElement("canvas");
+    this.stroke.width = canvas.width;
+    this.stroke.height = canvas.height;
+    const strokeCtx = this.stroke.getContext("2d");
+    if (!strokeCtx) throw new Error("Stroke buffer unavailable");
+    this.strokeCtx = strokeCtx;
+    this.preview = document.createElement("canvas");
+    this.preview.width = canvas.width;
+    this.preview.height = canvas.height;
+    const previewCtx = this.preview.getContext("2d");
+    if (!previewCtx) throw new Error("Preview buffer unavailable");
+    this.previewCtx = previewCtx;
     this.bind();
     this.clear(false);
+    this.fitView();
   }
 
   get currentTool(): DrawTool {
@@ -71,10 +120,38 @@ export class DrawingPad {
     return this.redoStack.length > 0;
   }
 
+  get zoomPercent(): number {
+    return Math.round(this.zoom * 100);
+  }
+
+  get canvasPixelSize(): { width: number; height: number } {
+    return { width: this.art.width, height: this.art.height };
+  }
+
   setTool(tool: DrawTool): void {
     this.tool = tool;
-    this.canvas.style.cursor = tool === "fill" ? "cell" : "crosshair";
+    this.handMode = false;
+    this.updateCursor();
     this.notify();
+  }
+
+  setHandMode(on: boolean): void {
+    this.handMode = on;
+    this.updateCursor();
+    this.notify();
+  }
+
+  setSpacePan(on: boolean): void {
+    this.spacePan = on;
+    this.updateCursor();
+  }
+
+  setOpacity(value: number): void {
+    this.opacity = Math.max(MIN_OPACITY, Math.min(1, value));
+  }
+
+  setPressureEnabled(on: boolean): void {
+    this.pressureEnabled = on;
   }
 
   snapshot(): void {
@@ -101,6 +178,7 @@ export class DrawingPad {
   clear(record = true): void {
     if (record) this.snapshot();
     this.ctx.clearRect(0, 0, this.art.width, this.art.height);
+    this.clearStroke();
     this.mouthRegion = null;
     this.ghostMouthSrc = null;
     this.editingMouthIndex = -1;
@@ -109,10 +187,12 @@ export class DrawingPad {
   }
 
   toDataUrl(): string {
+    this.commitStroke();
     return this.art.toDataURL("image/png");
   }
 
   async exportImage(kind: "jpeg" | "png" | "transparent"): Promise<Blob> {
+    this.commitStroke();
     const canvas = document.createElement("canvas");
     canvas.width = this.art.width;
     canvas.height = this.art.height;
@@ -161,6 +241,7 @@ export class DrawingPad {
   }
 
   extractRegion(region: MouthRegion): string {
+    this.commitStroke();
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(region.w));
     canvas.height = Math.max(1, Math.round(region.h));
@@ -171,6 +252,7 @@ export class DrawingPad {
   }
 
   bodyWithoutMouth(): string {
+    this.commitStroke();
     if (!this.mouthRegion) return this.toDataUrl();
     const canvas = document.createElement("canvas");
     canvas.width = this.art.width;
@@ -197,6 +279,7 @@ export class DrawingPad {
 
   saveMouthShape(): boolean {
     if (!this.mouthRegion) return false;
+    this.commitStroke();
     this.snapshot();
     const src = this.extractRegion(this.mouthRegion);
     if (this.editingMouthIndex >= 0 && this.editingMouthIndex < this.mouthShapes.length) {
@@ -346,35 +429,116 @@ export class DrawingPad {
   }
 
   fillAt(x: number, y: number): void {
+    this.commitStroke();
     const px = Math.max(0, Math.min(this.art.width - 1, Math.floor(x)));
     const py = Math.max(0, Math.min(this.art.height - 1, Math.floor(y)));
     this.snapshot();
-    floodFill(this.ctx, px, py, this.color);
+    floodFill(this.ctx, px, py, this.color, this.opacity);
     this.paint();
     this.notify();
+  }
+
+  fitView(): void {
+    this.measureFit();
+    this.zoom = this.fitScale;
+    this.fitted = true;
+    this.centerCanvas();
+    this.applyView();
+  }
+
+  zoomBy(factor: number, clientX?: number, clientY?: number): void {
+    const rect = this.viewport.getBoundingClientRect();
+    const x = clientX ?? rect.left + rect.width / 2;
+    const y = clientY ?? rect.top + rect.height / 2;
+    this.zoomAt(x, y, this.zoom * factor);
+  }
+
+  zoomAt(clientX: number, clientY: number, nextZoom: number): void {
+    this.measureFit();
+    const rect = this.viewport.getBoundingClientRect();
+    const vx = clientX - rect.left;
+    const vy = clientY - rect.top;
+    const worldX = (vx - this.panX) / this.zoom;
+    const worldY = (vy - this.panY) / this.zoom;
+    this.zoom = Math.max(this.fitScale, Math.min(MAX_ZOOM, nextZoom));
+    this.fitted = Math.abs(this.zoom - this.fitScale) < 0.001;
+    this.panX = vx - worldX * this.zoom;
+    this.panY = vy - worldY * this.zoom;
+    this.clampPan();
+    this.applyView();
+  }
+
+  panBy(dx: number, dy: number): void {
+    this.panX += dx;
+    this.panY += dy;
+    this.fitted = false;
+    this.clampPan();
+    this.applyView();
+  }
+
+  refreshView(): void {
+    const wasFit = this.fitted;
+    this.measureFit();
+    if (wasFit) this.fitView();
+    else {
+      this.zoom = Math.max(this.fitScale, Math.min(MAX_ZOOM, this.zoom));
+      this.clampPan();
+      this.applyView();
+    }
   }
 
   paint(): void {
     const onion = this.onionOn ? this.cachedImage(this.onionSrc, "onion") : null;
     const ghost = this.ghostMouthSrc ? this.cachedImage(this.ghostMouthSrc, "ghost") : null;
-    this.view.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    this.previewCtx.clearRect(0, 0, this.preview.width, this.preview.height);
     if (onion) {
-      this.view.save();
-      this.view.globalAlpha = 0.22;
-      this.view.drawImage(onion, 0, 0, this.canvas.width, this.canvas.height);
-      this.view.restore();
+      this.previewCtx.save();
+      this.previewCtx.globalAlpha = 0.22;
+      this.previewCtx.drawImage(onion, 0, 0, this.preview.width, this.preview.height);
+      this.previewCtx.restore();
     }
-    this.view.drawImage(this.art, 0, 0);
+    this.previewCtx.drawImage(this.art, 0, 0);
+    if (this.stroking) {
+      this.previewCtx.save();
+      if (this.tool === "eraser") {
+        this.previewCtx.globalCompositeOperation = "destination-out";
+        this.previewCtx.globalAlpha = 1;
+      } else {
+        this.previewCtx.globalCompositeOperation = "source-over";
+        this.previewCtx.globalAlpha = this.opacity;
+      }
+      this.previewCtx.drawImage(this.stroke, 0, 0);
+      this.previewCtx.restore();
+    }
     if (ghost && this.mouthRegion) {
-      this.view.save();
-      this.view.globalAlpha = 0.28;
-      this.view.drawImage(ghost, this.mouthRegion.x, this.mouthRegion.y, this.mouthRegion.w, this.mouthRegion.h);
-      this.view.restore();
+      this.previewCtx.save();
+      this.previewCtx.globalAlpha = 0.28;
+      this.previewCtx.drawImage(ghost, this.mouthRegion.x, this.mouthRegion.y, this.mouthRegion.w, this.mouthRegion.h);
+      this.previewCtx.restore();
     }
+    this.view.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    this.view.drawImage(this.preview, 0, 0);
     this.drawMouthOverlay();
   }
 
+  sampleArtPixel(x: number, y: number): [number, number, number, number] {
+    this.commitStroke();
+    const px = Math.max(0, Math.min(this.art.width - 1, Math.floor(x)));
+    const py = Math.max(0, Math.min(this.art.height - 1, Math.floor(y)));
+    const data = this.ctx.getImageData(px, py, 1, 1).data;
+    return [data[0]!, data[1]!, data[2]!, data[3]!];
+  }
+
+  canvasPointFromClient(clientX: number, clientY: number): { x: number; y: number } {
+    const rect = this.canvas.getBoundingClientRect();
+    return {
+      x: ((clientX - rect.left) / Math.max(1, rect.width)) * this.canvas.width,
+      y: ((clientY - rect.top) / Math.max(1, rect.height)) * this.canvas.height,
+    };
+  }
+
   private capture(): StudioSnapshot {
+    this.commitStroke();
     return {
       pixels: this.ctx.getImageData(0, 0, this.art.width, this.art.height),
       mouthRegion: this.mouthRegion ? { ...this.mouthRegion } : null,
@@ -396,6 +560,7 @@ export class DrawingPad {
     this.tool = snapshot.tool;
     this.lasso = [];
     this.drawing = false;
+    this.clearStroke();
     this.paint();
     this.notify();
   }
@@ -444,26 +609,52 @@ export class DrawingPad {
     }
   }
 
-  private point(event: PointerEvent): { x: number; y: number } {
-    const rect = this.canvas.getBoundingClientRect();
+  private point(event: PointerEvent): PointerSample {
+    const mapped = this.canvasPointFromClient(event.clientX, event.clientY);
     return {
-      x: ((event.clientX - rect.left) / rect.width) * this.canvas.width,
-      y: ((event.clientY - rect.top) / rect.height) * this.canvas.height,
+      x: mapped.x,
+      y: mapped.y,
+      pressure: event.pressure,
+      pointerType: event.pointerType,
     };
   }
 
   private bind(): void {
     this.canvas.style.touchAction = "none";
-    this.canvas.style.cursor = "crosshair";
-    this.canvas.addEventListener("pointerdown", (event) => {
-      if (event.pointerType === "mouse" && event.button !== 0) return;
+    this.viewport.style.touchAction = "none";
+    this.updateCursor();
+    this.canvas.style.width = `${this.canvas.width}px`;
+    this.canvas.style.height = `${this.canvas.height}px`;
+
+    const onDown = (event: PointerEvent) => {
+      if (event.pointerType === "mouse" && event.button !== 0 && event.button !== 1) return;
       event.preventDefault();
-      this.activePointerId = event.pointerId;
+      this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY, type: event.pointerType });
       try {
-        this.canvas.setPointerCapture(event.pointerId);
+        this.viewport.setPointerCapture(event.pointerId);
       } catch {
-        /* Some Android WebView builds reject capture for pen/touch. */
+        try {
+          this.canvas.setPointerCapture(event.pointerId);
+        } catch {
+          /* Some Android WebView builds reject capture for pen/touch. */
+        }
       }
+
+      if (this.pointers.size >= 2) {
+        this.cancelStroke();
+        this.beginPinch();
+        return;
+      }
+
+      if (this.wantsPan(event)) {
+        this.panning = true;
+        this.panLastX = event.clientX;
+        this.panLastY = event.clientY;
+        this.canvas.style.cursor = "grabbing";
+        return;
+      }
+
+      this.activePointerId = event.pointerId;
       const p = this.point(event);
       if (this.tool === "fill") {
         this.fillAt(p.x, p.y);
@@ -471,34 +662,66 @@ export class DrawingPad {
       }
       if (this.tool === "lasso") {
         this.snapshot();
-        this.lasso = [p];
+        this.lasso = [{ x: p.x, y: p.y }];
         this.drawing = true;
         this.paint();
         return;
       }
       this.snapshot();
       this.drawing = true;
-      this.lastX = p.x;
-      this.lastY = p.y;
-      this.strokeTo(p.x, p.y);
-    });
-    this.canvas.addEventListener("pointermove", (event) => {
+      this.beginStroke(p);
+    };
+
+    const onMove = (event: PointerEvent) => {
+      if (this.pointers.has(event.pointerId)) {
+        this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY, type: event.pointerType });
+      }
+      if (this.pinching && this.pointers.size >= 2) {
+        event.preventDefault();
+        this.updatePinch();
+        return;
+      }
+      if (this.panning) {
+        event.preventDefault();
+        this.panBy(event.clientX - this.panLastX, event.clientY - this.panLastY);
+        this.panLastX = event.clientX;
+        this.panLastY = event.clientY;
+        return;
+      }
       if (!this.drawing) return;
       if (this.activePointerId !== null && event.pointerId !== this.activePointerId) return;
       event.preventDefault();
       if (this.tool === "lasso") {
-        this.lasso.push(this.point(event));
+        const p = this.point(event);
+        this.lasso.push({ x: p.x, y: p.y });
         this.paint();
         return;
       }
       if (this.tool === "fill") return;
-      const points = event.getCoalescedEvents?.() ?? [event];
-      for (const point of points) {
-        const p = this.point(point);
-        this.strokeTo(p.x, p.y);
+      const coalesced = event.getCoalescedEvents?.() ?? [];
+      const points = coalesced.length ? coalesced : [event];
+      for (const point of points) this.strokeTo(this.point(point));
+    };
+
+    const onEnd = (event: PointerEvent) => {
+      this.pointers.delete(event.pointerId);
+      if (this.pinching) {
+        if (this.pointers.size < 2) this.pinching = false;
+        if (this.pointers.size === 1) {
+          const remaining = [...this.pointers.values()][0];
+          if (remaining) {
+            this.panning = true;
+            this.panLastX = remaining.x;
+            this.panLastY = remaining.y;
+          }
+        }
+        return;
       }
-    });
-    const end = (event: PointerEvent) => {
+      if (this.panning) {
+        this.panning = false;
+        this.updateCursor();
+        return;
+      }
       if (this.activePointerId !== null && event.pointerId !== this.activePointerId) return;
       if (!this.drawing) {
         this.activePointerId = null;
@@ -516,54 +739,208 @@ export class DrawingPad {
       this.lasso = [];
       this.drawing = false;
       this.activePointerId = null;
+      this.commitStroke();
       this.paint();
       this.notify();
     };
-    this.canvas.addEventListener("pointerup", end);
-    this.canvas.addEventListener("pointercancel", end);
-    this.canvas.addEventListener("lostpointercapture", end);
+
+    this.viewport.addEventListener("pointerdown", onDown);
+    this.viewport.addEventListener("pointermove", onMove);
+    this.viewport.addEventListener("pointerup", onEnd);
+    this.viewport.addEventListener("pointercancel", onEnd);
+    this.viewport.addEventListener("lostpointercapture", onEnd);
+    this.viewport.addEventListener(
+      "wheel",
+      (event) => {
+        event.preventDefault();
+        const factor = event.deltaY < 0 ? 1.12 : 1 / 1.12;
+        this.zoomAt(event.clientX, event.clientY, this.zoom * factor);
+      },
+      { passive: false },
+    );
+    this.viewport.addEventListener("contextmenu", (event) => event.preventDefault());
+    const observer = new ResizeObserver(() => this.refreshView());
+    observer.observe(this.viewport);
   }
 
-  private strokeTo(x: number, y: number): void {
+  private wantsPan(event: PointerEvent): boolean {
+    if (this.handMode || this.spacePan) return true;
+    if (event.pointerType === "mouse" && event.button === 1) return true;
+    return false;
+  }
+
+  private beginPinch(): void {
+    const pts = [...this.pointers.values()];
+    if (pts.length < 2) return;
+    const a = pts[0]!;
+    const b = pts[1]!;
+    this.pinching = true;
+    this.panning = false;
+    this.drawing = false;
+    this.pinchStartDist = Math.max(1, Math.hypot(b.x - a.x, b.y - a.y));
+    this.pinchStartZoom = this.zoom;
+    const midX = (a.x + b.x) / 2;
+    const midY = (a.y + b.y) / 2;
+    const rect = this.viewport.getBoundingClientRect();
+    this.pinchWorldX = (midX - rect.left - this.panX) / this.zoom;
+    this.pinchWorldY = (midY - rect.top - this.panY) / this.zoom;
+  }
+
+  private updatePinch(): void {
+    const pts = [...this.pointers.values()];
+    if (pts.length < 2) return;
+    const a = pts[0]!;
+    const b = pts[1]!;
+    const dist = Math.max(1, Math.hypot(b.x - a.x, b.y - a.y));
+    const midX = (a.x + b.x) / 2;
+    const midY = (a.y + b.y) / 2;
+    this.measureFit();
+    this.zoom = Math.max(this.fitScale, Math.min(MAX_ZOOM, this.pinchStartZoom * (dist / this.pinchStartDist)));
+    this.fitted = Math.abs(this.zoom - this.fitScale) < 0.001;
+    const rect = this.viewport.getBoundingClientRect();
+    this.panX = midX - rect.left - this.pinchWorldX * this.zoom;
+    this.panY = midY - rect.top - this.pinchWorldY * this.zoom;
+    this.clampPan();
+    this.applyView();
+  }
+
+  private cancelStroke(): void {
+    if (!this.drawing && !this.stroking) return;
+    if (this.drawing && this.tool !== "fill") {
+      const prev = this.undoStack.pop();
+      if (prev) this.restore(prev);
+    }
+    this.drawing = false;
+    this.lasso = [];
+    this.clearStroke();
+    this.activePointerId = null;
+    this.paint();
+  }
+
+  private beginStroke(sample: PointerSample): void {
+    this.clearStroke();
+    this.stroking = true;
+    this.lastX = sample.x;
+    this.lastY = sample.y;
+    this.lastWidth = this.widthFor(sample, true);
+    this.stamp(sample.x, sample.y, this.lastWidth);
+    this.paint();
+  }
+
+  private strokeTo(sample: PointerSample): void {
+    const width = this.widthFor(sample, false);
+    this.strokeCtx.save();
+    this.strokeCtx.lineCap = "round";
+    this.strokeCtx.lineJoin = "round";
+    this.strokeCtx.lineWidth = (this.lastWidth + width) / 2;
+    this.strokeCtx.globalCompositeOperation = "source-over";
+    this.strokeCtx.strokeStyle = this.tool === "eraser" ? "#000000" : this.color;
+    this.strokeCtx.beginPath();
+    this.strokeCtx.moveTo(this.lastX, this.lastY);
+    this.strokeCtx.lineTo(sample.x, sample.y);
+    this.strokeCtx.stroke();
+    this.strokeCtx.restore();
+    this.stamp(sample.x, sample.y, width);
+    this.lastX = sample.x;
+    this.lastY = sample.y;
+    this.lastWidth = width;
+    this.paint();
+  }
+
+  private stamp(x: number, y: number, width: number): void {
+    this.strokeCtx.save();
+    this.strokeCtx.fillStyle = this.tool === "eraser" ? "#000000" : this.color;
+    this.strokeCtx.beginPath();
+    this.strokeCtx.arc(x, y, Math.max(0.4, width / 2), 0, Math.PI * 2);
+    this.strokeCtx.fill();
+    this.strokeCtx.restore();
+  }
+
+  private widthFor(sample: PointerSample, reset: boolean): number {
+    if (!this.pressureEnabled || sample.pointerType !== "pen") {
+      this.lastWidth = this.size;
+      return this.size;
+    }
+    const pressure = sample.pressure > 0.01 ? sample.pressure : 0.5;
+    const minW = Math.max(0.6, this.size * 0.28);
+    const maxW = this.size * 1.85;
+    const target = minW + (maxW - minW) * Math.max(0, Math.min(1, pressure));
+    if (reset) return target;
+    return this.lastWidth * 0.62 + target * 0.38;
+  }
+
+  private commitStroke(): void {
+    if (!this.stroking) return;
     this.ctx.save();
-    this.ctx.lineCap = "round";
-    this.ctx.lineJoin = "round";
-    this.ctx.lineWidth = this.size;
     if (this.tool === "eraser") {
       this.ctx.globalCompositeOperation = "destination-out";
-      this.ctx.strokeStyle = "rgba(0,0,0,1)";
+      this.ctx.globalAlpha = 1;
     } else {
       this.ctx.globalCompositeOperation = "source-over";
-      this.ctx.strokeStyle = this.color;
+      this.ctx.globalAlpha = this.opacity;
     }
-    this.ctx.beginPath();
-    this.ctx.moveTo(this.lastX, this.lastY);
-    this.ctx.lineTo(x, y);
-    this.ctx.stroke();
+    this.ctx.drawImage(this.stroke, 0, 0);
     this.ctx.restore();
-    this.lastX = x;
-    this.lastY = y;
-    this.paint();
+    this.clearStroke();
+  }
+
+  private clearStroke(): void {
+    this.strokeCtx.clearRect(0, 0, this.stroke.width, this.stroke.height);
+    this.stroking = false;
+  }
+
+  private measureFit(): void {
+    const rect = this.viewport.getBoundingClientRect();
+    const width = Math.max(1, rect.width);
+    const height = Math.max(1, rect.height);
+    this.fitScale = Math.min(width / this.canvas.width, height / this.canvas.height);
+  }
+
+  private centerCanvas(): void {
+    const rect = this.viewport.getBoundingClientRect();
+    this.panX = (rect.width - this.canvas.width * this.zoom) / 2;
+    this.panY = (rect.height - this.canvas.height * this.zoom) / 2;
+  }
+
+  private clampPan(): void {
+    const rect = this.viewport.getBoundingClientRect();
+    const dispW = this.canvas.width * this.zoom;
+    const dispH = this.canvas.height * this.zoom;
+    if (dispW <= rect.width + 0.5) this.panX = (rect.width - dispW) / 2;
+    else this.panX = Math.max(rect.width - dispW, Math.min(0, this.panX));
+    if (dispH <= rect.height + 0.5) this.panY = (rect.height - dispH) / 2;
+    else this.panY = Math.max(rect.height - dispH, Math.min(0, this.panY));
+  }
+
+  private applyView(): void {
+    this.canvas.style.transformOrigin = "0 0";
+    this.canvas.style.transform = `translate(${this.panX}px, ${this.panY}px) scale(${this.zoom})`;
+    this.onViewChange?.();
+  }
+
+  private updateCursor(): void {
+    if (this.handMode || this.spacePan) this.canvas.style.cursor = "grab";
+    else if (this.tool === "fill") this.canvas.style.cursor = "cell";
+    else this.canvas.style.cursor = "crosshair";
   }
 }
 
-function parseColor(color: string): [number, number, number, number] {
+function parseColor(color: string): [number, number, number] {
   const hex = color.trim();
   if (hex.startsWith("#") && (hex.length === 7 || hex.length === 4)) {
     if (hex.length === 4) {
       const r = Number.parseInt(hex[1]! + hex[1]!, 16);
       const g = Number.parseInt(hex[2]! + hex[2]!, 16);
       const b = Number.parseInt(hex[3]! + hex[3]!, 16);
-      return [r, g, b, 255];
+      return [r, g, b];
     }
     return [
       Number.parseInt(hex.slice(1, 3), 16),
       Number.parseInt(hex.slice(3, 5), 16),
       Number.parseInt(hex.slice(5, 7), 16),
-      255,
     ];
   }
-  return [26, 26, 26, 255];
+  return [26, 26, 26];
 }
 
 function colorDistance(
@@ -604,7 +981,31 @@ function isOutlinePixel(data: Uint8ClampedArray, index: number): boolean {
   return lum < 70;
 }
 
-function floodFill(ctx: CanvasRenderingContext2D, sx: number, sy: number, color: string): void {
+function blendPixel(
+  data: Uint8ClampedArray,
+  index: number,
+  r: number,
+  g: number,
+  b: number,
+  opacity: number,
+): void {
+  const srcA = Math.max(MIN_OPACITY, Math.min(1, opacity));
+  const dstA = data[index + 3]! / 255;
+  const outA = srcA + dstA * (1 - srcA);
+  if (outA <= 0) {
+    data[index] = r;
+    data[index + 1] = g;
+    data[index + 2] = b;
+    data[index + 3] = 0;
+    return;
+  }
+  data[index] = Math.round((r * srcA + data[index]! * dstA * (1 - srcA)) / outA);
+  data[index + 1] = Math.round((g * srcA + data[index + 1]! * dstA * (1 - srcA)) / outA);
+  data[index + 2] = Math.round((b * srcA + data[index + 2]! * dstA * (1 - srcA)) / outA);
+  data[index + 3] = Math.round(outA * 255);
+}
+
+function floodFill(ctx: CanvasRenderingContext2D, sx: number, sy: number, color: string, opacity: number): void {
   const { width, height } = ctx.canvas;
   const image = ctx.getImageData(0, 0, width, height);
   const data = image.data;
@@ -613,7 +1014,8 @@ function floodFill(ctx: CanvasRenderingContext2D, sx: number, sy: number, color:
   const sg = data[start + 1]!;
   const sb = data[start + 2]!;
   const sa = data[start + 3]!;
-  const [fr, fg, fb, fa] = parseColor(color);
+  const [fr, fg, fb] = parseColor(color);
+  const fa = Math.round(Math.max(MIN_OPACITY, Math.min(1, opacity)) * 255);
   if (sa >= 12 && colorDistance(data, start, fr, fg, fb, fa) <= 4) return;
 
   const filled = new Uint8Array(width * height);
@@ -643,11 +1045,7 @@ function floodFill(ctx: CanvasRenderingContext2D, sx: number, sy: number, color:
     for (let i = left; i <= right; i += 1) {
       const id = y * width + i;
       filled[id] = 1;
-      const p = id * 4;
-      data[p] = fr;
-      data[p + 1] = fg;
-      data[p + 2] = fb;
-      data[p + 3] = fa;
+      blendPixel(data, id * 4, fr, fg, fb, opacity);
       tryPush(i, y - 1);
       tryPush(i, y + 1);
     }
@@ -671,10 +1069,7 @@ function floodFill(ctx: CanvasRenderingContext2D, sx: number, sy: number, color:
         const dist = sa < 12 && isTransparent(data, p) ? 0 : colorDistance(data, p, sr, sg, sb, sa);
         if (dist > FILL_FRINGE && data[p + 3]! > 40) continue;
         const t = Math.max(0.35, 1 - dist / FILL_FRINGE);
-        data[p] = Math.round(data[p]! * (1 - t) + fr * t);
-        data[p + 1] = Math.round(data[p + 1]! * (1 - t) + fg * t);
-        data[p + 2] = Math.round(data[p + 2]! * (1 - t) + fb * t);
-        data[p + 3] = Math.max(data[p + 3]!, Math.round(fa * t));
+        blendPixel(data, p, fr, fg, fb, opacity * t);
         next[id] = 1;
       }
     }

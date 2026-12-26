@@ -64,6 +64,7 @@ export interface MouthShape {
 export interface MouthRig {
   region: MouthRegion;
   bodySrc: string;
+  bodyFrames?: string[];
   shapes: MouthShape[];
 }
 
@@ -73,6 +74,7 @@ export interface Asset {
   kind: AssetKind;
   src: string;
   frames?: string[];
+  wiggleStrength?: number;
   mouthRig?: MouthRig;
 }
 
@@ -178,7 +180,7 @@ export const MAX_TRACKS_PER_KIND = 5;
 export const SNAP_PX = 9;
 export const TRANSITION_SEC = 0.4;
 export const HISTORY_LIMIT = 32;
-export const APP_VERSION = "v3.1";
+export const APP_VERSION = "v3.2";
 export const MOUTH_SOUND_OPTIONS: { value: MouthSoundTag; label: string }[] = [
   { value: "auto", label: "Auto" },
   { value: "closed", label: "Closed" },

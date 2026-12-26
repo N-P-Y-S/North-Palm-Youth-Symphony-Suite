@@ -8,6 +8,7 @@ import {
   saveFolder,
   saveProject,
 } from "./db";
+import { hexToHsv, hsvToHex, paintColorWheel, pickWheelColor } from "./color-wheel";
 import { DrawingPad } from "./drawing";
 import { exportProjectFrame, exportProjectVideo } from "./export";
 import { HistoryStack } from "./history";
@@ -69,6 +70,7 @@ import {
 import { analyzeVisemeAt, mouthIndexFor, resetLipSyncState } from "./lipsync";
 import { attachScrollSlider, syncAllScrollSliders } from "./scroll-slider";
 import { makeWiggleFrames } from "./stick";
+import { clampWiggleStrength, DEFAULT_WIGGLE_STRENGTH } from "./wiggle";
 import type {
   Aspect,
   Asset,
@@ -77,6 +79,7 @@ import type {
   CustomSfx,
   Folder,
   Interp,
+  MouthRig,
   MouthSoundTag,
   Project,
   SoundtrackItem,
@@ -99,6 +102,7 @@ import {
 } from "./types";
 
 const COLORS = ["#1a1a1a", "#2f6fed", "#e23b3b", "#2f9e62", "#f0b429", "#ffffff", "#7a4b2a", "#8b5cf6"];
+const RECENT_COLORS_KEY = "artistry_animate_recent_colors";
 
 function $(id: string): HTMLElement {
   const el = document.getElementById(id);
@@ -122,7 +126,7 @@ export function startApp(): void {
   const stage = $("stageCanvas") as HTMLCanvasElement;
   const timeline = $("timelineCanvas") as HTMLCanvasElement;
   const drawCanvas = $("drawCanvas") as HTMLCanvasElement;
-  const pad = new DrawingPad(drawCanvas);
+  const pad = new DrawingPad(drawCanvas, $("drawViewport"));
   const history = new HistoryStack();
 
   let project: Project = createSampleProject();
@@ -1661,15 +1665,20 @@ export function startApp(): void {
     syncStudioChrome();
     renderMouthThumbs();
     renderLibrary();
-    requestAnimationFrame(() => syncAllScrollSliders());
+    requestAnimationFrame(() => {
+      pad.refreshView();
+      syncAllScrollSliders();
+    });
   }
 
   function syncStudioChrome(): void {
     const tool = pad.currentTool;
-    $("toolPen").classList.toggle("active", tool === "pen");
-    $("toolEraser").classList.toggle("active", tool === "eraser");
-    $("toolFill").classList.toggle("active", tool === "fill");
-    $("toolMouth").classList.toggle("active", tool === "lasso");
+    $("toolPen").classList.toggle("active", tool === "pen" && !pad.handMode);
+    $("toolEraser").classList.toggle("active", tool === "eraser" && !pad.handMode);
+    $("toolFill").classList.toggle("active", tool === "fill" && !pad.handMode);
+    $("toolMouth").classList.toggle("active", tool === "lasso" && !pad.handMode);
+    $("toolHand").classList.toggle("active", pad.handMode);
+    $("drawZoomLabel").textContent = `${pad.zoomPercent}%`;
     button("drawUndo").disabled = !pad.canUndo;
     button("drawRedo").disabled = !pad.canRedo;
     $("saveMouthShape").textContent =
@@ -1750,23 +1759,159 @@ export function startApp(): void {
     });
   }
 
+  function loadRecentColors(): string[] {
+    try {
+      const raw = localStorage.getItem(RECENT_COLORS_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw) as unknown;
+      if (!Array.isArray(parsed)) return [];
+      return parsed.filter((item): item is string => typeof item === "string" && /^#[0-9a-fA-F]{6}$/.test(item)).slice(0, 8);
+    } catch {
+      return [];
+    }
+  }
+
+  function saveRecentColors(colors: string[]): void {
+    try {
+      localStorage.setItem(RECENT_COLORS_KEY, JSON.stringify(colors.slice(0, 8)));
+    } catch {
+      /* ignore quota */
+    }
+  }
+
   function bindDraw(): void {
     const swatches = $("swatches");
+    const recentBox = $("recentSwatches");
+    let recentColors = loadRecentColors();
+    let wheelHue = 0;
+    let wheelSat = 0;
+    let wheelVal = 1;
+    const wheelCanvas = $("colorWheel") as HTMLCanvasElement;
+    const preview = $("colorWheelPreview");
+
+    const markActiveSwatch = (color: string) => {
+      document.querySelectorAll("#swatches .swatch, #recentSwatches .swatch").forEach((el) => el.classList.remove("active"));
+      const match = [...document.querySelectorAll<HTMLButtonElement>("#swatches .swatch, #recentSwatches .swatch")].find(
+        (el) => el.dataset.color === color,
+      );
+      if (match) match.classList.add("active");
+      else $("customColorBtn")?.classList.add("active");
+    };
+
+    const applyColor = (color: string, remember: boolean) => {
+      pad.color = color;
+      preview.style.background = color;
+      if (remember && !COLORS.includes(color)) {
+        recentColors = [color, ...recentColors.filter((item) => item !== color)].slice(0, 8);
+        saveRecentColors(recentColors);
+        renderRecentSwatches();
+      }
+      markActiveSwatch(color);
+    };
+
+    const renderRecentSwatches = () => {
+      recentBox.innerHTML = "";
+      recentColors.forEach((color) => {
+        const swatch = document.createElement("button");
+        swatch.type = "button";
+        swatch.className = "swatch";
+        swatch.dataset.color = color;
+        swatch.style.background = color;
+        swatch.title = "Recent color";
+        swatch.addEventListener("click", () => applyColor(color, false));
+        recentBox.append(swatch);
+      });
+    };
+
+    const paintWheel = () => {
+      paintColorWheel(wheelCanvas, wheelVal, wheelHue, wheelSat);
+      preview.style.background = hsvToHex(wheelHue, wheelSat, wheelVal);
+    };
+
+    const openWheel = () => {
+      const hsv = hexToHsv(pad.color);
+      wheelHue = hsv.h;
+      wheelSat = hsv.s;
+      wheelVal = hsv.v < 0.2 ? 1 : hsv.v;
+      input("colorBrightness").value = String(Math.round(wheelVal * 100));
+      $("colorWheelOverlay").classList.remove("hidden");
+      paintWheel();
+    };
+
+    const closeWheel = (commit: boolean) => {
+      if (commit) applyColor(hsvToHex(wheelHue, wheelSat, wheelVal), true);
+      $("colorWheelOverlay").classList.add("hidden");
+    };
+
+    const pickFromWheel = (event: PointerEvent) => {
+      const picked = pickWheelColor(wheelCanvas, event.clientX, event.clientY, wheelVal);
+      if (!picked) return;
+      wheelHue = picked.h;
+      wheelSat = picked.s;
+      paintWheel();
+      applyColor(hsvToHex(wheelHue, wheelSat, wheelVal), false);
+    };
+
     COLORS.forEach((color, index) => {
       const swatch = document.createElement("button");
       swatch.type = "button";
       swatch.className = `swatch${index === 0 ? " active" : ""}`;
+      swatch.dataset.color = color;
       swatch.style.background = color;
-      swatch.addEventListener("click", () => {
-        pad.color = color;
-        swatches.querySelectorAll(".swatch").forEach((el) => el.classList.remove("active"));
-        swatch.classList.add("active");
-      });
+      swatch.addEventListener("click", () => applyColor(color, false));
       swatches.append(swatch);
     });
+    const custom = document.createElement("button");
+    custom.type = "button";
+    custom.id = "customColorBtn";
+    custom.className = "swatch swatch-custom";
+    custom.dataset.testid = "custom-color-btn";
+    custom.title = "Pick any color";
+    custom.setAttribute("aria-label", "Pick any color");
+    custom.addEventListener("click", () => openWheel());
+    swatches.append(custom);
+    renderRecentSwatches();
+
+    let wheelPointer: number | null = null;
+    wheelCanvas.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      wheelPointer = event.pointerId;
+      try {
+        wheelCanvas.setPointerCapture(event.pointerId);
+      } catch {
+        /* ignore */
+      }
+      pickFromWheel(event);
+    });
+    wheelCanvas.addEventListener("pointermove", (event) => {
+      if (wheelPointer !== event.pointerId) return;
+      event.preventDefault();
+      pickFromWheel(event);
+    });
+    const endWheel = (event: PointerEvent) => {
+      if (wheelPointer !== event.pointerId) return;
+      wheelPointer = null;
+      applyColor(hsvToHex(wheelHue, wheelSat, wheelVal), true);
+    };
+    wheelCanvas.addEventListener("pointerup", endWheel);
+    wheelCanvas.addEventListener("pointercancel", endWheel);
+    input("colorBrightness").addEventListener("input", () => {
+      wheelVal = Number(input("colorBrightness").value) / 100;
+      paintWheel();
+      applyColor(hsvToHex(wheelHue, wheelSat, wheelVal), false);
+    });
+    $("colorWheelDone").addEventListener("click", () => closeWheel(true));
+    $("colorWheelClose").addEventListener("click", () => closeWheel(true));
+    $("colorWheelOverlay").addEventListener("pointerdown", (event) => {
+      if (event.target === $("colorWheelOverlay")) closeWheel(true);
+    });
+
     pad.onChange = () => {
       syncStudioChrome();
       renderMouthThumbs();
+    };
+    pad.onViewChange = () => {
+      $("drawZoomLabel").textContent = `${pad.zoomPercent}%`;
     };
     $("toolPen").addEventListener("click", () => {
       pad.setTool("pen");
@@ -1782,6 +1927,18 @@ export function startApp(): void {
     });
     $("toolMouthJump").addEventListener("click", () => {
       pad.setTool("lasso");
+    });
+    $("toolHand").addEventListener("click", () => {
+      pad.setHandMode(!pad.handMode);
+    });
+    $("drawZoomIn").addEventListener("click", () => pad.zoomBy(1.25));
+    $("drawZoomOut").addEventListener("click", () => pad.zoomBy(1 / 1.25));
+    $("drawZoomFit").addEventListener("click", () => pad.fitView());
+    input("drawOpacity").addEventListener("input", () => {
+      pad.setOpacity(Number(input("drawOpacity").value) / 100);
+    });
+    input("pressureToggle").addEventListener("change", () => {
+      pad.setPressureEnabled(input("pressureToggle").checked);
     });
     $("penSizes").querySelectorAll("button").forEach((item) => {
       item.addEventListener("click", () => {
@@ -1841,10 +1998,20 @@ export function startApp(): void {
       const kind = select("saveKind").value === "prop" ? "prop" : "pose";
       const name = input("saveName").value.trim() || (kind === "pose" ? "Custom Pose" : "Custom Prop");
       const src = pad.toDataUrl();
-      const mouthRig =
+      const wiggleOn = input("drawWiggle").checked;
+      const wiggleStrength = clampWiggleStrength(Number(input("drawWiggleStrength").value) || DEFAULT_WIGGLE_STRENGTH);
+      const mouthRig: MouthRig | undefined =
         pad.mouthShapes.length > 0 && pad.mouthRegion
-          ? { region: { ...pad.mouthRegion }, bodySrc: pad.bodyWithoutMouth(), shapes: pad.mouthShapes.map((shape) => ({ ...shape })) }
+          ? {
+              region: { ...pad.mouthRegion },
+              bodySrc: pad.bodyWithoutMouth(),
+              shapes: pad.mouthShapes.map((shape) => ({ ...shape })),
+            }
           : undefined;
+      if (mouthRig && wiggleOn) {
+        mouthRig.bodyFrames = await makeWiggleFrames(mouthRig.bodySrc, wiggleStrength);
+      }
+      const frames = wiggleOn ? await makeWiggleFrames(src, wiggleStrength) : undefined;
       pushHistory();
       if (overwrite && editingAssetId) {
         const asset = project.assets.find((item) => item.id === editingAssetId);
@@ -1853,7 +2020,8 @@ export function startApp(): void {
           asset.src = src;
           asset.kind = kind;
           asset.mouthRig = mouthRig;
-          asset.frames = input("drawWiggle").checked ? await makeWiggleFrames(src) : undefined;
+          asset.frames = frames;
+          asset.wiggleStrength = wiggleOn ? wiggleStrength : undefined;
         }
       } else {
         const asset: Asset = {
@@ -1861,7 +2029,8 @@ export function startApp(): void {
           name,
           kind,
           src,
-          frames: input("drawWiggle").checked ? await makeWiggleFrames(src) : undefined,
+          frames,
+          wiggleStrength: wiggleOn ? wiggleStrength : undefined,
           mouthRig,
         };
         project.assets.push(asset);
@@ -1884,15 +2053,28 @@ export function startApp(): void {
       const asset = project.assets.find((item) => item.id === selectedAssetId);
       if (asset) openStudio(asset);
     });
-    input("libraryWiggle").addEventListener("change", async () => {
+    const applyLibraryWiggle = async () => {
       const on = input("libraryWiggle").checked;
+      const strength = clampWiggleStrength(Number(input("libraryWiggleStrength").value) || DEFAULT_WIGGLE_STRENGTH);
       pushHistory();
       for (const asset of project.assets) {
         if (asset.kind !== "pose") continue;
-        asset.frames = on ? await makeWiggleFrames(asset.src) : undefined;
+        asset.frames = on ? await makeWiggleFrames(asset.src, strength) : undefined;
+        asset.wiggleStrength = on ? strength : undefined;
+        if (asset.mouthRig) {
+          asset.mouthRig = {
+            ...asset.mouthRig,
+            bodyFrames: on ? await makeWiggleFrames(asset.mouthRig.bodySrc, strength) : undefined,
+          };
+        }
       }
       markDirty();
+      preloadProject(project, () => renderStage());
       renderStage();
+    };
+    input("libraryWiggle").addEventListener("change", () => void applyLibraryWiggle());
+    input("libraryWiggleStrength").addEventListener("change", () => {
+      if (input("libraryWiggle").checked) void applyLibraryWiggle();
     });
   }
 
@@ -2516,6 +2698,11 @@ export function startApp(): void {
       if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
       if (view !== "editor") return;
       if (!$("drawStudio").classList.contains("hidden")) {
+        if (event.code === "Space") {
+          event.preventDefault();
+          pad.setSpacePan(true);
+          return;
+        }
         if ((event.ctrlKey || event.metaKey) && eventMatchesKey(event, shortcuts.undo) && !event.shiftKey) {
           event.preventDefault();
           pad.undo();
@@ -2547,7 +2734,13 @@ export function startApp(): void {
       if (eventMatchesKey(event, shortcuts.deleteClip)) eraseSelected();
       if (eventMatchesKey(event, shortcuts.eraseKeyframe)) deleteKeyframeAt();
     });
-    window.addEventListener("resize", () => renderStage());
+    window.addEventListener("keyup", (event) => {
+      if (event.code === "Space") pad.setSpacePan(false);
+    });
+    window.addEventListener("resize", () => {
+      renderStage();
+      if (!$("drawStudio").classList.contains("hidden")) pad.refreshView();
+    });
     const observer = new ResizeObserver(() => renderStage());
     observer.observe($("stageFrame"));
   }
@@ -2559,6 +2752,16 @@ export function startApp(): void {
     if (version) version.textContent = `Artistry Animate ${APP_VERSION}`;
     const homeVersion = document.querySelector("[data-testid='home-version']");
     if (homeVersion) homeVersion.textContent = APP_VERSION;
+    (window as unknown as { __aaWiggle?: unknown }).__aaWiggle = { makeWiggleFrames };
+    (window as unknown as { __aaStudio?: unknown }).__aaStudio = {
+      canvasSize: () => pad.canvasPixelSize,
+      zoom: () => pad.zoomPercent,
+      fitScale: () => pad.fitScale,
+      color: () => pad.color,
+      opacity: () => pad.opacity,
+      sample: (x: number, y: number) => pad.sampleArtPixel(x, y),
+      pointFromClient: (x: number, y: number) => pad.canvasPointFromClient(x, y),
+    };
     (window as unknown as { __aaLipsync?: unknown }).__aaLipsync = {
       analyzeVisemeAt,
       setAudioBuffer,

@@ -34,6 +34,7 @@ export function preloadProject(project: Project, onReady?: () => void): void {
     asset.frames?.forEach((frame) => sources.push(frame));
     if (asset.mouthRig) {
       sources.push(asset.mouthRig.bodySrc);
+      asset.mouthRig.bodyFrames?.forEach((frame) => sources.push(frame));
       asset.mouthRig.shapes.forEach((shape) => sources.push(shape.src));
     }
   }
@@ -228,7 +229,10 @@ function drawMouthRig(
 ): boolean {
   const rig = asset.mouthRig;
   if (!rig || rig.shapes.length === 0) return false;
-  const body = getCachedImage(rig.bodySrc);
+  const boiled = rig.bodyFrames?.length
+    ? rig.bodyFrames[Math.floor(time * 8) % rig.bodyFrames.length] ?? rig.bodySrc
+    : rig.bodySrc;
+  const body = getCachedImage(boiled);
   if (!body) return false;
   ctx.drawImage(body, -body.width / 2, -body.height / 2);
   const index = mouthIndexFor(rig, project, time);
