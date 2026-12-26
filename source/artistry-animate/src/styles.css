@@ -523,7 +523,7 @@ img.project-thumb {
 .left-rail .scroll-host { height: 100%; }
 .scroll-host {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 24px;
+  grid-template-columns: minmax(0, 1fr) 12px;
   min-width: 0;
   min-height: 0;
 }
@@ -561,11 +561,21 @@ img.project-thumb {
   background: linear-gradient(180deg, rgba(46, 102, 173, 0.08), rgba(46, 102, 173, 0.16));
   border-left: 1px solid var(--line);
   cursor: pointer;
+  z-index: 3;
+}
+.panel-scroll::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -12px;
+  width: 24px;
+  z-index: 2;
 }
 .panel-scroll-thumb {
   position: absolute;
-  left: 3px;
-  right: 3px;
+  left: 1px;
+  right: 1px;
   top: 0;
   min-height: 44px;
   border-radius: 999px;
@@ -573,6 +583,7 @@ img.project-thumb {
   box-shadow: 0 1px 4px rgba(20, 40, 70, 0.35);
   touch-action: none;
   cursor: grab;
+  z-index: 3;
 }
 .panel-scroll.hidden { display: none; }
 html[data-theme="dark"] .panel-scroll {
