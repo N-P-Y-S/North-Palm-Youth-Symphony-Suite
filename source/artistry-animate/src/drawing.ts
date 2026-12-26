@@ -111,6 +111,34 @@ export class DrawingPad {
     return this.art.toDataURL("image/png");
   }
 
+  async exportImage(kind: "jpeg" | "png" | "transparent"): Promise<Blob> {
+    const canvas = document.createElement("canvas");
+    canvas.width = this.art.width;
+    canvas.height = this.art.height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Could not export drawing");
+    if (kind !== "transparent") {
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
+    if (this.ghostMouthSrc && this.mouthRegion) {
+      const ghost = await loadImage(this.ghostMouthSrc);
+      ctx.drawImage(ghost, this.mouthRegion.x, this.mouthRegion.y, this.mouthRegion.w, this.mouthRegion.h);
+    } else if (this.mouthRegion && this.mouthShapes.length && this.activeMouthIndex >= 0) {
+      const shape = this.mouthShapes[this.activeMouthIndex];
+      if (shape && this.editingMouthIndex < 0) {
+        const mouth = await loadImage(shape.src);
+        ctx.drawImage(mouth, this.mouthRegion.x, this.mouthRegion.y, this.mouthRegion.w, this.mouthRegion.h);
+      }
+    }
+    ctx.drawImage(this.art, 0, 0);
+    const mime = kind === "jpeg" ? "image/jpeg" : "image/png";
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((value) => (value ? resolve(value) : reject(new Error("Could not export drawing"))), mime, 0.92);
+    });
+    return blob;
+  }
+
   async loadFromSrc(
     src: string,
     rig?: { region: MouthRegion; shapes: MouthShape[] } | null,

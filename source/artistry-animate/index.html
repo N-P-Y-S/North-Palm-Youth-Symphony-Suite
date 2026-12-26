@@ -40,7 +40,7 @@
           <p class="home-version" data-testid="home-version">v3.1</p>
         </header>
 
-        <section class="home-library" data-testid="home-library">
+        <section class="home-library" id="homeLibrary" data-testid="home-library">
           <div class="home-library-head">
             <h2>Folders &amp; Saved Animations</h2>
             <button type="button" id="homeNewFolder" data-testid="new-folder">New Folder</button>
@@ -73,10 +73,25 @@
                 Import Backup
                 <input id="importJson" type="file" accept="application/json,.json" hidden />
               </label>
+              <div class="menu-export-group">
+                <button type="button" id="menuExportToggle" data-testid="menu-export">Export ▸</button>
+                <div id="fileExportMenu" class="file-submenu hidden" data-testid="file-export-menu">
+                  <button type="button" data-export="video" data-testid="export-full-video">Export Full Video</button>
+                  <button type="button" data-export="jpeg" data-testid="export-frame-jpeg">Export Frame JPEG</button>
+                  <button type="button" data-export="png" data-testid="export-frame-png">Export Frame PNG</button>
+                </div>
+              </div>
               <button type="button" id="menuSettings" data-testid="menu-settings">Settings</button>
             </div>
           </div>
-          <button type="button" id="btnExport" class="primary" data-testid="export-video">Export Video</button>
+          <div class="menu-wrap">
+            <button type="button" id="btnExport" class="primary" data-testid="export-video">Export ▾</button>
+            <div id="exportMenu" class="file-menu hidden" data-testid="export-dropdown">
+              <button type="button" data-export="video" data-testid="top-export-full-video">Export Full Video</button>
+              <button type="button" data-export="jpeg" data-testid="top-export-frame-jpeg">Export Frame JPEG</button>
+              <button type="button" data-export="png" data-testid="top-export-frame-png">Export Frame PNG</button>
+            </div>
+          </div>
         </div>
       </header>
 
@@ -150,9 +165,6 @@
             <div id="soundtrackList" class="soundtrack-list" data-testid="soundtrack-list"></div>
           </section>
         </div>
-        <div class="panel-scroll" id="leftPanelSlider" data-testid="library-scroll-slider" aria-label="Library scroll">
-          <div class="panel-scroll-thumb" id="leftPanelThumb" data-testid="library-scroll-thumb"></div>
-        </div>
         </aside>
 
         <section class="stage-wrap">
@@ -175,7 +187,7 @@
           </div>
         </section>
 
-        <aside class="panel right-panel">
+        <aside class="panel right-panel" id="rightPanel">
           <h2>Selected clip</h2>
           <p id="selectionEmpty" class="hint">Tap a character, prop, photo, text, camera, or audio clip to edit it.</p>
           <div id="inspector" hidden>
@@ -235,11 +247,21 @@
       <div class="studio-card">
         <header class="studio-head">
           <h1>Drawing Studio</h1>
-          <button type="button" id="closeStudio" data-testid="close-studio">Close</button>
+          <div class="studio-head-actions">
+            <div class="menu-wrap">
+              <button type="button" id="btnStudioExport" data-testid="studio-export-btn">Export Image</button>
+              <div id="studioExportMenu" class="file-menu hidden" data-testid="studio-export-menu">
+                <button type="button" data-studio-export="jpeg" data-testid="studio-export-jpeg">Export JPEG</button>
+                <button type="button" data-studio-export="png" data-testid="studio-export-png">Export PNG</button>
+                <button type="button" data-studio-export="transparent" data-testid="studio-export-transparent">Export Transparent PNG</button>
+              </div>
+            </div>
+            <button type="button" id="closeStudio" data-testid="close-studio">Close</button>
+          </div>
         </header>
         <div class="studio-body">
           <canvas id="drawCanvas" width="800" height="800" data-testid="draw-canvas"></canvas>
-          <aside class="studio-tools">
+          <aside class="studio-tools" id="studioTools">
             <div class="draw-tools">
               <button type="button" id="toolPen" class="active" data-testid="tool-pen">Pen</button>
               <button type="button" id="toolEraser" data-testid="tool-eraser">Eraser</button>
@@ -325,7 +347,7 @@
     </div>
 
     <div id="settingsModal" class="modal hidden" data-testid="settings-modal">
-      <div class="modal-card settings-card">
+      <div class="modal-card settings-card" id="settingsCard">
         <h1>Settings</h1>
         <p class="version-line" data-testid="settings-version">Artistry Animate v3.1</p>
         <label class="choice">

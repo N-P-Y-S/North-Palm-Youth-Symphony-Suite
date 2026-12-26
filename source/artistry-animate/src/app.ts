@@ -9,7 +9,7 @@ import {
   saveProject,
 } from "./db";
 import { DrawingPad } from "./drawing";
-import { exportProjectVideo } from "./export";
+import { exportProjectFrame, exportProjectVideo } from "./export";
 import { HistoryStack } from "./history";
 import { clamp, downloadBlob, formatTime, readFileAsDataUrl, uid } from "./ids";
 import {
@@ -67,6 +67,7 @@ import {
   type ThemeName,
 } from "./settings";
 import { analyzeVisemeAt, resetLipSyncState } from "./lipsync";
+import { attachScrollSlider, syncAllScrollSliders } from "./scroll-slider";
 import { makeWiggleFrames } from "./stick";
 import type {
   Aspect,
@@ -467,60 +468,14 @@ export function startApp(): void {
     window.addEventListener("pointercancel", up);
   }
 
-  function syncLeftPanelSlider(): void {
-    const panel = $("leftPanel");
-    const slider = $("leftPanelSlider");
-    const thumb = $("leftPanelThumb");
-    const overflow = panel.scrollHeight > panel.clientHeight + 2;
-    slider.classList.toggle("idle", !overflow);
-    const trackH = slider.clientHeight;
-    const thumbH = overflow ? Math.max(44, (panel.clientHeight / panel.scrollHeight) * trackH) : trackH;
-    const maxScroll = Math.max(0, panel.scrollHeight - panel.clientHeight);
-    const maxTop = Math.max(0, trackH - thumbH);
-    const top = maxScroll > 0 ? (panel.scrollTop / maxScroll) * maxTop : 0;
-    thumb.style.height = `${thumbH}px`;
-    thumb.style.transform = `translateY(${top}px)`;
-  }
-
-  function bindLeftPanelSlider(): void {
-    const panel = $("leftPanel");
-    const slider = $("leftPanelSlider");
-    const thumb = $("leftPanelThumb");
-    const scrollFromPointer = (clientY: number) => {
-      const rect = slider.getBoundingClientRect();
-      const thumbH = thumb.getBoundingClientRect().height;
-      const maxTop = Math.max(1, rect.height - thumbH);
-      const top = clamp(clientY - rect.top - thumbH / 2, 0, maxTop);
-      const maxScroll = Math.max(0, panel.scrollHeight - panel.clientHeight);
-      panel.scrollTop = (top / maxTop) * maxScroll;
-      syncLeftPanelSlider();
-    };
-    const onPointerDown = (event: PointerEvent) => {
-      if (event.pointerType === "mouse" && event.button !== 0) return;
-      event.preventDefault();
-      slider.setPointerCapture(event.pointerId);
-      scrollFromPointer(event.clientY);
-      const move = (ev: PointerEvent) => {
-        if (ev.pointerId !== event.pointerId) return;
-        ev.preventDefault();
-        scrollFromPointer(ev.clientY);
-      };
-      const up = (ev: PointerEvent) => {
-        if (ev.pointerId !== event.pointerId) return;
-        slider.removeEventListener("pointermove", move);
-        slider.removeEventListener("pointerup", up);
-        slider.removeEventListener("pointercancel", up);
-      };
-      slider.addEventListener("pointermove", move, { passive: false });
-      slider.addEventListener("pointerup", up);
-      slider.addEventListener("pointercancel", up);
-    };
-    slider.addEventListener("pointerdown", onPointerDown);
-    panel.addEventListener("scroll", () => syncLeftPanelSlider(), { passive: true });
-    const observer = new ResizeObserver(() => syncLeftPanelSlider());
-    observer.observe(panel);
-    window.addEventListener("resize", () => syncLeftPanelSlider());
-    syncLeftPanelSlider();
+  function bindScrollSliders(): void {
+    attachScrollSlider($("homeLibrary"), "home-library-scroll-slider");
+    attachScrollSlider($("leftPanel"), "library-scroll-slider");
+    attachScrollSlider($("rightPanel"), "inspector-scroll-slider");
+    attachScrollSlider($("studioTools"), "studio-scroll-slider");
+    attachScrollSlider($("settingsCard"), "settings-scroll-slider");
+    attachScrollSlider($("timelineScroll"), "timeline-scroll-slider");
+    syncAllScrollSliders();
   }
 
   function renderSfx(): void {
@@ -922,7 +877,7 @@ export function startApp(): void {
     renderTimeline();
     renderStage();
     updateUndoButtons();
-    requestAnimationFrame(() => syncLeftPanelSlider());
+    requestAnimationFrame(() => syncAllScrollSliders());
   }
 
   function stopLiveAudio(): void {
@@ -1706,6 +1661,7 @@ export function startApp(): void {
     syncStudioChrome();
     renderMouthThumbs();
     renderLibrary();
+    requestAnimationFrame(() => syncAllScrollSliders());
   }
 
   function syncStudioChrome(): void {
@@ -2053,6 +2009,7 @@ export function startApp(): void {
     input("themeToggle").checked = theme === "dark";
     $("settingsModal").classList.remove("hidden");
     renderShortcuts();
+    requestAnimationFrame(() => syncAllScrollSliders());
   }
 
   function applySplit(height: number): void {
@@ -2144,6 +2101,7 @@ export function startApp(): void {
       empty.className = "hint";
       empty.textContent = "No saved animations in this folder yet.";
       grid.append(empty);
+      requestAnimationFrame(() => syncAllScrollSliders());
       return;
     }
     for (const summary of visible) {
@@ -2240,6 +2198,7 @@ export function startApp(): void {
         paintThumb();
       });
     }
+    requestAnimationFrame(() => syncAllScrollSliders());
   }
 
   async function openSaved(id: string): Promise<void> {
@@ -2274,7 +2233,7 @@ export function startApp(): void {
         tab.classList.add("active");
         document.querySelector(`.tab-panel[data-panel="${tab.dataset.tab}"]`)?.classList.add("active");
         if (tab.dataset.tab === "draw") openStudio();
-        requestAnimationFrame(() => syncLeftPanelSlider());
+        requestAnimationFrame(() => syncAllScrollSliders());
       });
     });
     $("btnPlayPause").addEventListener("click", () => {
@@ -2332,11 +2291,18 @@ export function startApp(): void {
     document.addEventListener("click", (event) => {
       const target = event.target;
       if (!(target instanceof Node)) return;
-      if (!$("fileMenu").contains(target) && target !== $("btnFile")) $("fileMenu").classList.add("hidden");
+      if (!$("fileMenu").contains(target) && target !== $("btnFile")) {
+        $("fileMenu").classList.add("hidden");
+        $("fileExportMenu").classList.add("hidden");
+      }
+      if (!$("exportMenu").contains(target) && target !== $("btnExport")) $("exportMenu").classList.add("hidden");
+      if (!$("studioExportMenu").contains(target) && target !== $("btnStudioExport")) $("studioExportMenu").classList.add("hidden");
       if (!$("trackMenu").contains(target) && target !== timeline) $("trackMenu").classList.add("hidden");
       if (!$("transitionPopover").contains(target) && target !== timeline) $("transitionPopover").classList.add("hidden");
     });
     $("fileMenu").addEventListener("click", (event) => event.stopPropagation());
+    $("exportMenu").addEventListener("click", (event) => event.stopPropagation());
+    $("studioExportMenu").addEventListener("click", (event) => event.stopPropagation());
     $("menuSave").addEventListener("click", () => {
       $("fileMenu").classList.add("hidden");
       void saveNow(true);
@@ -2436,7 +2402,13 @@ export function startApp(): void {
       parsed.id = uid("project");
       setProject(parsed);
     });
-    $("btnExport").addEventListener("click", async () => {
+    const closeExportMenus = () => {
+      $("fileMenu").classList.add("hidden");
+      $("fileExportMenu").classList.add("hidden");
+      $("exportMenu").classList.add("hidden");
+    };
+    const runVideoExport = async () => {
+      closeExportMenus();
       pause();
       $("exportModal").classList.remove("hidden");
       try {
@@ -2451,6 +2423,45 @@ export function startApp(): void {
         await new Promise((resolve) => window.setTimeout(resolve, 1200));
       }
       $("exportModal").classList.add("hidden");
+    };
+    const runFrameExport = async (kind: "jpeg" | "png") => {
+      closeExportMenus();
+      pause();
+      await preloadAudio();
+      await new Promise<void>((resolve) => preloadProject(project, () => resolve()));
+      const result = await exportProjectFrame(project, time, kind);
+      downloadBlob(result.blob, result.filename);
+    };
+    $("btnExport").addEventListener("click", (event) => {
+      event.stopPropagation();
+      $("fileMenu").classList.add("hidden");
+      $("exportMenu").classList.toggle("hidden");
+    });
+    $("menuExportToggle").addEventListener("click", () => {
+      $("fileExportMenu").classList.toggle("hidden");
+    });
+    document.querySelectorAll<HTMLButtonElement>("[data-export]").forEach((item) => {
+      item.addEventListener("click", () => {
+        const kind = item.dataset.export;
+        if (kind === "video") void runVideoExport();
+        else if (kind === "jpeg" || kind === "png") void runFrameExport(kind);
+      });
+    });
+    $("btnStudioExport").addEventListener("click", (event) => {
+      event.stopPropagation();
+      $("studioExportMenu").classList.toggle("hidden");
+    });
+    document.querySelectorAll<HTMLButtonElement>("[data-studio-export]").forEach((item) => {
+      item.addEventListener("click", () => {
+        const kind = item.dataset.studioExport as "jpeg" | "png" | "transparent";
+        $("studioExportMenu").classList.add("hidden");
+        const base = (input("saveName").value.trim() || "drawing").replace(/[^\w\-]+/g, "_") || "drawing";
+        void pad.exportImage(kind).then((blob) => {
+          const filename =
+            kind === "jpeg" ? `${base}.jpg` : kind === "transparent" ? `${base}-transparent.png` : `${base}.png`;
+          downloadBlob(blob, filename);
+        });
+      });
     });
     $("transitionPopover").querySelectorAll("button").forEach((item) => {
       item.addEventListener("click", () => {
@@ -2529,7 +2540,7 @@ export function startApp(): void {
     bindSoundtrack();
     bindChrome();
     bindSplit();
-    bindLeftPanelSlider();
+    bindScrollSliders();
     await listProjectSummaries();
     showHome();
   }
