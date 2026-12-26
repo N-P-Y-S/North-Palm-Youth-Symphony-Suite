@@ -1,7 +1,8 @@
 import { amplitudeAt } from "./audio";
-import { cameraAtClip, defaultCamera, transformAt } from "./keyframes";
+import { cameraAtClip, defaultCamera } from "./keyframes";
 import { mouthIndexFor as pickMouthIndex } from "./lipsync";
 import { drawMouthInRegion } from "./mouth-layout";
+import { clipPoseTransform, runIsActive, runPoseIndex } from "./run";
 import type { Asset, CameraState, Clip, MouthRig, Project, Track, Transform, TransitionKind } from "./types";
 import { TRANSITION_SEC } from "./types";
 
@@ -36,6 +37,11 @@ export function preloadProject(project: Project, onReady?: () => void): void {
       sources.push(asset.mouthRig.bodySrc);
       asset.mouthRig.bodyFrames?.forEach((frame) => sources.push(frame));
       asset.mouthRig.shapes.forEach((shape) => sources.push(shape.src));
+    }
+  }
+  for (const track of project.tracks) {
+    for (const clip of track.clips) {
+      clip.run?.poses.forEach((pose) => sources.push(pose.src));
     }
   }
   let pending = 0;
@@ -73,7 +79,7 @@ export function projectDuration(project: Project): number {
 }
 
 export function clipTransformAt(clip: Clip, time: number): Transform {
-  return transformAt(clip, time);
+  return clipPoseTransform(clip, time);
 }
 
 export function cameraAt(project: Project, time: number): CameraState {
@@ -221,6 +227,50 @@ function drawText(ctx: CanvasRenderingContext2D, clip: Clip, transform: Transfor
   ctx.restore();
 }
 
+function drawFittedImage(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  baseW: number,
+  baseH: number,
+): void {
+  if (img.naturalWidth === baseW && img.naturalHeight === baseH) {
+    ctx.drawImage(img, -baseW / 2, -baseH / 2);
+    return;
+  }
+  const pw = img.naturalWidth || baseW;
+  const ph = img.naturalHeight || baseH;
+  const scale = Math.min(pw / Math.max(1, baseW), ph / Math.max(1, baseH));
+  const fitW = baseW * scale;
+  const fitH = baseH * scale;
+  const ox = (pw - fitW) / 2;
+  const oy = (ph - fitH) / 2;
+  ctx.drawImage(img, ox, oy, fitW, fitH, -baseW / 2, -baseH / 2, baseW, baseH);
+}
+
+function overlayMouth(
+  ctx: CanvasRenderingContext2D,
+  rig: MouthRig,
+  body: HTMLImageElement,
+  time: number,
+  project: Project,
+): void {
+  const index = mouthIndexFor(rig, project, time);
+  const shape = rig.shapes[index] ?? rig.shapes[0];
+  const mouth = shape ? getCachedImage(shape.src) : null;
+  if (!mouth) return;
+  drawMouthInRegion(
+    ctx,
+    mouth,
+    {
+      x: rig.region.x - body.width / 2,
+      y: rig.region.y - body.height / 2,
+      w: rig.region.w,
+      h: rig.region.h,
+    },
+    shape,
+  );
+}
+
 function drawMouthRig(
   ctx: CanvasRenderingContext2D,
   asset: Asset,
@@ -235,22 +285,26 @@ function drawMouthRig(
   const body = getCachedImage(boiled);
   if (!body) return false;
   ctx.drawImage(body, -body.width / 2, -body.height / 2);
-  const index = mouthIndexFor(rig, project, time);
-  const shape = rig.shapes[index] ?? rig.shapes[0];
-  const mouth = shape ? getCachedImage(shape.src) : null;
-  if (mouth) {
-    drawMouthInRegion(
-      ctx,
-      mouth,
-      {
-        x: rig.region.x - body.width / 2,
-        y: rig.region.y - body.height / 2,
-        w: rig.region.w,
-        h: rig.region.h,
-      },
-      shape,
-    );
-  }
+  overlayMouth(ctx, rig, body, time, project);
+  return true;
+}
+
+function drawRunPose(
+  ctx: CanvasRenderingContext2D,
+  asset: Asset,
+  clip: Clip,
+  time: number,
+  project: Project,
+): boolean {
+  if (!runIsActive(clip) || !clip.run) return false;
+  const pose = clip.run.poses[runPoseIndex(clip, time)] ?? clip.run.poses[0];
+  const poseImg = pose ? getCachedImage(pose.src) : null;
+  if (!poseImg) return false;
+  const base = getCachedImage(asset.mouthRig?.bodySrc ?? asset.src);
+  const baseW = base?.naturalWidth || poseImg.naturalWidth;
+  const baseH = base?.naturalHeight || poseImg.naturalHeight;
+  drawFittedImage(ctx, poseImg, baseW, baseH);
+  if (asset.mouthRig?.shapes.length && base) overlayMouth(ctx, asset.mouthRig, base, time, project);
   return true;
 }
 
@@ -280,7 +334,7 @@ function drawClip(
   ctx.translate(transform.x, transform.y);
   ctx.rotate((transform.rotation * Math.PI) / 180);
   ctx.scale(transform.scale, transform.scale);
-  if (!drawMouthRig(ctx, asset, sampleTime, project)) {
+  if (!drawRunPose(ctx, asset, clip, sampleTime, project) && !drawMouthRig(ctx, asset, sampleTime, project)) {
     const img = getCachedImage(assetFrame(asset, sampleTime));
     if (img) ctx.drawImage(img, -img.width / 2, -img.height / 2);
   }
@@ -295,6 +349,10 @@ export function clipBounds(project: Project, track: Track, clip: Clip): { w: num
   const asset = project.assets.find((item) => item.id === clip.assetId);
   const img = asset ? getCachedImage(asset.mouthRig?.bodySrc ?? asset.src) : null;
   return { w: img?.naturalWidth || 180, h: img?.naturalHeight || 180 };
+}
+
+export function clipSampleTime(clip: Clip, time: number): number {
+  return Math.min(Math.max(time, clip.start), clip.start + clip.duration - 1 / 240);
 }
 
 export function renderProject(
@@ -323,7 +381,7 @@ export function renderProject(
   for (const track of visual) {
     for (const clip of track.clips) {
       const window = clipDrawWindow(track, clip);
-      if (time >= window.start && time < window.end) {
+      if (time >= window.start && (time < window.end || (clip.id === selectedClipId && time <= window.end + 1 / 48))) {
         drawClip(ctx, project, track, clip, time);
       }
     }
@@ -346,7 +404,7 @@ export function renderProject(
     if (
       hit &&
       time >= hit.clip.start &&
-      time < hit.clip.start + hit.clip.duration &&
+      time <= hit.clip.start + hit.clip.duration + 1 / 48 &&
       hit.track.kind !== "camera" &&
       hit.track.kind !== "sfx" &&
       hit.track.kind !== "voice"
@@ -462,6 +520,7 @@ export function hitTest(
   time: number,
   x: number,
   y: number,
+  selectedClipId?: string | null,
 ): { track: Track; clip: Clip } | null {
   const camera = cameraAt(project, time);
   const world = canvasToWorld(project, camera, x, y);
@@ -470,7 +529,8 @@ export function hitTest(
     .reverse();
   for (const track of visual) {
     for (const clip of [...track.clips].reverse()) {
-      if (time < clip.start || time >= clip.start + clip.duration) continue;
+      if (time < clip.start || time > clip.start + clip.duration) continue;
+      if (time >= clip.start + clip.duration && clip.id !== selectedClipId) continue;
       const transform = clipTransformAt(clip, time);
       const bounds = clipBounds(project, track, clip);
       const dx = world.x - transform.x;

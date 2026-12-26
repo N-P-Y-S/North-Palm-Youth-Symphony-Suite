@@ -21,8 +21,8 @@
         document.documentElement.dataset.theme = "light";
       }
     </script>
-    <script type="module" crossorigin src="./assets/index-CzMn5LBL.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-DgjsvQiy.css">
+    <script type="module" crossorigin src="./assets/index-DGASslaY.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-LCp40021.css">
   </head>
   <body>
     <div id="homeScreen" class="home-screen" data-testid="home-screen">
@@ -32,14 +32,14 @@
           <p class="home-kicker">Storytime animation studio</p>
           <h1 class="home-title" data-testid="home-title">Artistry Animate</h1>
           <div class="home-rule" aria-hidden="true"></div>
-          <p class="home-sub">Draw characters, animate scenes, and lip-sync talking mouths.</p>
+          <p class="home-sub">Draw characters, animate scenes, lip-sync talking mouths, and make them run.</p>
           <div class="home-actions">
             <button type="button" id="homeNew" class="primary" data-testid="home-new">New Project 16:9</button>
             <button type="button" id="homeNewPortrait" data-testid="home-new-portrait">New Project 9:16</button>
             <button type="button" id="homeSample" data-testid="home-sample">Try Sample Project</button>
             <button type="button" id="homeSettings" class="icon-btn home-gear" data-testid="home-settings" aria-label="Settings">⚙️</button>
           </div>
-          <p class="home-version" data-testid="home-version">v3.3</p>
+          <p class="home-version" data-testid="home-version">v3.4</p>
         </header>
 
         <section class="home-library" id="homeLibrary" data-testid="home-library">
@@ -248,6 +248,28 @@
               <button type="button" id="resetItemRotation" data-testid="reset-item-rotation">Reset Rotation (0°)</button>
               <button type="button" id="resetItemSize" data-testid="reset-item-size">Reset Size</button>
             </div>
+            <div id="runPanel" class="run-panel" hidden data-testid="run-panel">
+              <div class="run-switch-row">
+                <span class="run-switch-label">Run</span>
+                <button type="button" id="runSwitch" class="ios-switch" role="switch" aria-checked="false" data-testid="run-switch">
+                  <span class="ios-switch-knob"></span>
+                </button>
+              </div>
+              <div id="runCard" class="run-card" hidden data-testid="run-card">
+                <div id="runPoseStrip" class="run-pose-strip" data-testid="run-pose-strip"></div>
+                <div class="run-speed-row" data-testid="run-speed-row">
+                  <button type="button" data-run-speed="frantic" data-testid="run-speed-frantic">Frantic</button>
+                  <button type="button" data-run-speed="fast" data-testid="run-speed-fast">Fast</button>
+                  <button type="button" data-run-speed="jog" data-testid="run-speed-jog">Jog</button>
+                </div>
+                <label class="check run-bounce">
+                  <input id="runBounce" type="checkbox" data-testid="run-bounce" />
+                  Bounce
+                </label>
+                <button type="button" id="runUseStick" class="wide" data-testid="run-use-stick">Use stick-figure run</button>
+                <p class="hint run-hint">Move the playhead to the end of this piece, then drag and resize him. He glides there while the poses flip.</p>
+              </div>
+            </div>
             <div id="keyframePanel">
               <h2>Keyframes</h2>
               <p class="hint">Move, scale, or rotate on the stage to record a keyframe at the red playhead.</p>
@@ -275,7 +297,7 @@
           <button type="button" id="btnNextKey" data-testid="next-keyframe">KF ▶</button>
           <button type="button" id="btnEraseKeyframe" data-testid="erase-keyframe">Erase Keyframe</button>
           <button type="button" id="btnEraseClip" class="danger" data-testid="erase-clip">Erase Clip</button>
-          <button type="button" id="btnSplitClip" data-testid="split-clip">Split / Splice</button>
+          <button type="button" id="btnSplitClip" class="split-clip-btn" data-testid="split-clip">Split</button>
           <button type="button" id="btnSliceClip" data-testid="slice-clip">Slice</button>
           <label>Zoom <input id="timelineZoom" type="range" min="40" max="160" value="80" /></label>
         </div>
@@ -289,6 +311,7 @@
       <div class="studio-card">
         <header class="studio-head">
           <h1>Drawing Studio</h1>
+          <p id="runPoseBanner" class="run-pose-banner hidden" data-testid="run-pose-banner">Drawing a run pose</p>
           <div class="studio-head-actions">
             <div class="menu-wrap">
               <button type="button" id="btnStudioExport" data-testid="studio-export-btn">Export Image</button>
@@ -388,6 +411,7 @@
               </div>
               <div id="mouthThumbs" class="mouth-thumbs" data-testid="mouth-thumbs"></div>
             </div>
+            <button type="button" id="saveRunPose" class="primary wide hidden" data-testid="save-run-pose">Save Run Pose</button>
             <button type="button" id="saveDrawing" class="primary wide" data-testid="save-pose">Save to library</button>
             <button type="button" id="overwriteDrawing" class="wide" data-testid="overwrite-pose">Overwrite selected library item</button>
             <button type="button" id="loadFromLibrary" class="wide" data-testid="load-library">Load from library</button>
@@ -430,7 +454,7 @@
     <div id="settingsModal" class="modal hidden" data-testid="settings-modal">
       <div class="modal-card settings-card" id="settingsCard">
         <h1>Settings</h1>
-        <p class="version-line" data-testid="settings-version">Artistry Animate v3.3</p>
+        <p class="version-line" data-testid="settings-version">Artistry Animate v3.4</p>
         <label class="choice">
           <input id="themeToggle" type="checkbox" data-testid="theme-toggle" />
           Dark mode

@@ -306,6 +306,69 @@ export function createStarterLibrary(wiggle = false): Asset[] {
   return [...poses, ...mouths, sweat, sparkle];
 }
 
+interface RunPoseSpec {
+  leftArm: [number, number, number, number];
+  rightArm: [number, number, number, number];
+  leftLeg: [number, number, number, number];
+  rightLeg: [number, number, number, number];
+}
+
+const RUN_STICK_POSES: RunPoseSpec[] = [
+  {
+    leftArm: [168, 168, 128, 108],
+    rightArm: [232, 168, 278, 214],
+    leftLeg: [186, 292, 132, 368],
+    rightLeg: [214, 292, 268, 392],
+  },
+  {
+    leftArm: [168, 168, 138, 128],
+    rightArm: [232, 168, 268, 200],
+    leftLeg: [186, 292, 150, 400],
+    rightLeg: [214, 292, 250, 400],
+  },
+  {
+    leftArm: [168, 168, 150, 214],
+    rightArm: [232, 168, 250, 214],
+    leftLeg: [186, 292, 176, 400],
+    rightLeg: [214, 292, 226, 400],
+  },
+  {
+    leftArm: [168, 168, 122, 214],
+    rightArm: [232, 168, 272, 108],
+    leftLeg: [186, 292, 132, 392],
+    rightLeg: [214, 292, 268, 368],
+  },
+  {
+    leftArm: [168, 168, 132, 200],
+    rightArm: [232, 168, 262, 128],
+    leftLeg: [186, 292, 150, 400],
+    rightLeg: [214, 292, 250, 400],
+  },
+  {
+    leftArm: [168, 168, 150, 214],
+    rightArm: [232, 168, 250, 214],
+    leftLeg: [186, 292, 176, 400],
+    rightLeg: [214, 292, 226, 400],
+  },
+];
+
+function runPoseAsStick(spec: RunPoseSpec): PoseSpec {
+  return {
+    name: "Neutral",
+    leftArm: spec.leftArm,
+    rightArm: spec.rightArm,
+    leftLeg: spec.leftLeg,
+    rightLeg: spec.rightLeg,
+    mouth: "Closed",
+    eyes: "dot",
+  };
+}
+
+export function createStickRunPoseSrc(kind: "ics" | "cycle" = "cycle"): string[] {
+  const specs = kind === "ics" ? [RUN_STICK_POSES[0]!, RUN_STICK_POSES[2]!] : RUN_STICK_POSES;
+  return specs.map((spec) => poseComposite(runPoseAsStick(spec), 0, "Closed"));
+}
+
 export function findAsset(assets: Asset[], name: string): Asset {
   const found = assets.find((asset) => asset.name === name);
   if (!found) throw new Error(`Missing starter asset: ${name}`);

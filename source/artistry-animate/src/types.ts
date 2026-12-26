@@ -1,6 +1,7 @@
 export type Aspect = "landscape" | "portrait";
 export type Interp = "smooth" | "snap";
 export type AssetKind = "pose" | "prop" | "photo" | "mouth";
+export type RunSpeed = "frantic" | "fast" | "jog";
 export type TrackKind = "voice" | "character" | "prop" | "text" | "camera" | "sfx";
 export type TextStyle = "comic" | "speech" | "thought";
 export type TransitionKind = "cut" | "fade" | "dissolve";
@@ -68,6 +69,19 @@ export interface MouthRig {
   shapes: MouthShape[];
 }
 
+export interface RunPose {
+  id: string;
+  src: string;
+}
+
+export interface RunCycle {
+  enabled: boolean;
+  speed: RunSpeed;
+  bounce: boolean;
+  poses: RunPose[];
+  endTransform?: Transform;
+}
+
 export interface Asset {
   id: string;
   name: string;
@@ -111,6 +125,7 @@ export interface Clip {
   soundtrackId?: string;
   customSfxId?: string;
   transitionOut?: TransitionKind;
+  run?: RunCycle;
 }
 
 export interface Track {
@@ -177,7 +192,7 @@ export const DEFAULT_TALK_SENSITIVITY = 0.045;
 export const LABEL_W = 176;
 export const HEADER_H = 30;
 export const ROW_H = 40;
-export const HANDLE_W = 18;
+export const HANDLE_W = 22;
 export const PLAYHEAD_GRAB = 16;
 export const CAM_ZOOM_MIN = 0.25;
 export const CAM_ZOOM_MAX = 12;
@@ -185,7 +200,14 @@ export const MAX_TRACKS_PER_KIND = 5;
 export const SNAP_PX = 9;
 export const TRANSITION_SEC = 0.4;
 export const HISTORY_LIMIT = 32;
-export const APP_VERSION = "v3.3";
+export const APP_VERSION = "v3.4";
+export const RUN_POSE_MIN = 2;
+export const RUN_POSE_MAX = 6;
+export const RUN_SPEED_FRAMES: Record<RunSpeed, number> = {
+  frantic: 1,
+  fast: 2,
+  jog: 4,
+};
 export const MOUTH_SOUND_OPTIONS: { value: MouthSoundTag; label: string }[] = [
   { value: "auto", label: "Auto" },
   { value: "closed", label: "Closed" },

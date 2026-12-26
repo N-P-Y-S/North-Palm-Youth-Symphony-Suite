@@ -37,6 +37,7 @@ export function makeClip(partial: Partial<Clip> & Pick<Clip, "name" | "start" | 
     soundtrackId: partial.soundtrackId,
     customSfxId: partial.customSfxId,
     transitionOut: partial.transitionOut ?? "cut",
+    run: partial.run,
   };
 }
 
