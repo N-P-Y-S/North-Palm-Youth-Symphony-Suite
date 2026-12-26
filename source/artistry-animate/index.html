@@ -37,7 +37,18 @@
             <button type="button" id="homeSample" data-testid="home-sample">Try Sample Project</button>
             <button type="button" id="homeSettings" class="icon-btn home-gear" data-testid="home-settings" aria-label="Settings">⚙️</button>
           </div>
-          <p class="home-version" data-testid="home-version">v3.2</p>
+          <div class="home-cloud" data-testid="home-cloud">
+            <p id="cloudSetupNote" class="cloud-setup-note" data-testid="cloud-setup-note">Cloud save is being set up</p>
+            <div id="homeCloudSignedOut" class="home-cloud-row hidden">
+              <button type="button" id="homeSignIn" class="primary" data-testid="home-sign-in">Sign in with Google</button>
+            </div>
+            <div id="homeCloudSignedIn" class="home-cloud-row hidden" data-testid="home-cloud-signed-in">
+              <img id="homeCloudAvatar" class="cloud-avatar hidden" alt="" width="40" height="40" />
+              <span id="homeCloudEmail" data-testid="home-cloud-email"></span>
+              <button type="button" id="homeSignOut" data-testid="home-sign-out">Sign out</button>
+            </div>
+          </div>
+          <p class="home-version" data-testid="home-version">v3.3</p>
         </header>
 
         <section class="home-library" id="homeLibrary" data-testid="home-library">
@@ -48,6 +59,14 @@
           <div id="folderTabs" class="folder-tabs" data-testid="folder-tabs"></div>
           <div id="projectGrid" class="project-grid" data-testid="project-grid"></div>
         </section>
+
+        <section class="home-library home-cloud-library" id="homeCloudLibrary" data-testid="home-cloud-library">
+          <div class="home-library-head">
+            <h2>Cloud Projects</h2>
+          </div>
+          <p id="cloudHomeHint" class="hint" data-testid="cloud-home-hint">Cloud save is being set up</p>
+          <div id="cloudProjectGrid" class="project-grid" data-testid="cloud-project-grid"></div>
+        </section>
       </div>
     </div>
 
@@ -57,6 +76,7 @@
           <button type="button" id="btnHome" data-testid="btn-home">Home</button>
           <button type="button" id="projectTitleBtn" class="title-btn" data-testid="project-title">Untitled Story</button>
           <span id="savedIndicator" class="saved-indicator" data-testid="saved-indicator">Saved</span>
+          <span id="cloudStatus" class="cloud-status hidden" data-testid="cloud-status">Saved to Drive</span>
         </div>
         <div class="top-actions">
           <button type="button" id="btnUndo" data-testid="undo" disabled>Undo</button>
@@ -65,6 +85,12 @@
             <button type="button" id="btnFile" data-testid="file-menu">File ▾</button>
             <div id="fileMenu" class="file-menu hidden" data-testid="file-dropdown">
               <button type="button" id="menuSave" data-testid="menu-save">Save Current Project</button>
+              <div class="menu-cloud-group" data-testid="menu-cloud-group">
+                <p class="menu-cloud-label">Cloud</p>
+                <button type="button" id="menuCloudSave" data-testid="menu-cloud-save">Save to Cloud</button>
+                <button type="button" id="menuCloudOpen" data-testid="menu-cloud-open">Open from Cloud</button>
+                <button type="button" id="menuCloudSync" data-testid="menu-cloud-sync">Sync now</button>
+              </div>
               <button type="button" id="menuLoad" data-testid="menu-load">Load Project</button>
               <button type="button" id="menuNew" data-testid="menu-new">New Project</button>
               <button type="button" id="menuSample" data-testid="menu-sample">Sample Project</button>
@@ -392,7 +418,7 @@
     <div id="settingsModal" class="modal hidden" data-testid="settings-modal">
       <div class="modal-card settings-card" id="settingsCard">
         <h1>Settings</h1>
-        <p class="version-line" data-testid="settings-version">Artistry Animate v3.2</p>
+        <p class="version-line" data-testid="settings-version">Artistry Animate v3.3</p>
         <label class="choice">
           <input id="themeToggle" type="checkbox" data-testid="theme-toggle" />
           Dark mode
@@ -437,6 +463,18 @@
         <div class="draw-tools">
           <button type="button" id="colorWheelDone" class="primary" data-testid="color-wheel-done">Use this color</button>
           <button type="button" id="colorWheelClose" data-testid="color-wheel-close">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="conflictModal" class="modal hidden" data-testid="conflict-modal">
+      <div class="modal-card">
+        <h1>Newer cloud copy</h1>
+        <p id="conflictMessage" data-testid="conflict-message">A newer version was saved from another device.</p>
+        <div class="modal-actions">
+          <button type="button" id="conflictOpenNewer" class="primary" data-testid="conflict-open-newer">Open the newer one</button>
+          <button type="button" id="conflictKeepCopy" data-testid="conflict-keep-copy">Keep mine as a copy</button>
+          <button type="button" id="conflictCancel">Not now</button>
         </div>
       </div>
     </div>

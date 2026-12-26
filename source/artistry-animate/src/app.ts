@@ -1,4 +1,5 @@
 import { STARTER_SFX, MicMeter, decodeAudio, paintWaveform, playSfx } from "./audio";
+import { CloudUi } from "./cloud-ui";
 import {
   deleteFolder,
   deleteProject,
@@ -152,6 +153,7 @@ export function startApp(): void {
   let capturingShortcut: keyof ShortcutMap | null = null;
   let autoScrollRaf = 0;
   let playheadEdgeDir = 0;
+  let cloudUi: CloudUi | null = null;
   const audioCtx = new AudioContext();
   const liveSources: AudioBufferSourceNode[] = [];
   const mic = new MicMeter();
@@ -230,6 +232,7 @@ export function startApp(): void {
       setSaved("saving");
       void saveProject(project).then(() => setSaved("saved"));
     }, 350);
+    cloudUi?.scheduleAutosave();
     $("projectTitleBtn").textContent = project.title;
     $("aspectLabel").textContent = project.aspect === "portrait" ? "9:16" : "16:9";
   }
@@ -267,6 +270,7 @@ export function startApp(): void {
     $("app").classList.add("hidden");
     $("fileMenu").classList.add("hidden");
     void renderHome();
+    void cloudUi?.renderHome();
   }
 
   function showEditor(): void {
@@ -2311,6 +2315,7 @@ export function startApp(): void {
       empty.textContent = "No saved animations in this folder yet.";
       grid.append(empty);
       requestAnimationFrame(() => syncAllScrollSliders());
+      void cloudUi?.renderHome();
       return;
     }
     for (const summary of visible) {
@@ -2346,6 +2351,7 @@ export function startApp(): void {
         if (!name) return;
         loaded.title = name.trim() || loaded.title;
         await saveProject(loaded);
+        await cloudUi?.renameIfNeeded(loaded);
         void renderHome();
       });
       const dup = document.createElement("button");
@@ -2381,6 +2387,7 @@ export function startApp(): void {
         void renderHome();
       });
       row.append(open, rename, dup, move, del);
+      cloudUi?.decorateLocalCard(row, summary.id);
       card.append(row);
       card.addEventListener("click", (event) => {
         if (event.target instanceof HTMLButtonElement) return;
@@ -2408,6 +2415,7 @@ export function startApp(): void {
       });
     }
     requestAnimationFrame(() => syncAllScrollSliders());
+    void cloudUi?.renderHome();
   }
 
   async function openSaved(id: string): Promise<void> {
@@ -2491,7 +2499,9 @@ export function startApp(): void {
     $("btnUndo").addEventListener("click", undo);
     $("btnRedo").addEventListener("click", redo);
     $("btnHome").addEventListener("click", () => {
-      void saveNow().then(() => showHome());
+      void saveNow()
+        .then(() => cloudUi?.leaveEditor())
+        .then(() => showHome());
     });
     $("btnFile").addEventListener("click", (event) => {
       event.stopPropagation();
@@ -2518,7 +2528,9 @@ export function startApp(): void {
     });
     $("menuLoad").addEventListener("click", () => {
       $("fileMenu").classList.add("hidden");
-      void saveNow().then(() => showHome());
+      void saveNow()
+        .then(() => cloudUi?.leaveEditor())
+        .then(() => showHome());
     });
     $("menuNew").addEventListener("click", () => {
       $("fileMenu").classList.add("hidden");
@@ -2575,6 +2587,7 @@ export function startApp(): void {
       pushHistory();
       project.title = name.trim() || project.title;
       markDirty();
+      void cloudUi?.renameIfNeeded(project);
     });
     $("btnAddText").addEventListener("click", () => {
       const track = targetTrack("text");
@@ -2776,6 +2789,33 @@ export function startApp(): void {
     bindChrome();
     bindSplit();
     bindScrollSliders();
+    cloudUi = new CloudUi({
+      getProject: () => project,
+      applyProject: (next) => {
+        if (next.id === project.id) {
+          project.driveFolderId = next.driveFolderId;
+          project.cloudModifiedTime = next.cloudModifiedTime;
+          project.cloudUpdatedAt = next.cloudUpdatedAt;
+          project.cloudAssetHashes = next.cloudAssetHashes;
+          project.deviceName = next.deviceName;
+        } else {
+          setProject(next, view === "editor");
+        }
+      },
+      saveLocal: () => saveNow(),
+      toast,
+      showHome,
+      openProject: (next) => setProject(next, true),
+      makeThumbnail: async (target) => {
+        const canvas = document.createElement("canvas");
+        renderProject(canvas, target, 0);
+        const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+        if (!blob) return null;
+        return new Uint8Array(await blob.arrayBuffer());
+      },
+      isEditor: () => view === "editor",
+    });
+    await cloudUi.init();
     await listProjectSummaries();
     showHome();
   }
