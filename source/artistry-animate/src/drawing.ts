@@ -1,3 +1,4 @@
+import { drawMouthInRegion, mouthTransformOf, type MouthTransform } from "./mouth-layout";
 import type { MouthRegion, MouthShape, MouthSoundTag } from "./types";
 
 export type DrawTool = "pen" | "eraser" | "lasso" | "fill";
@@ -128,7 +129,7 @@ export class DrawingPad {
       const shape = this.mouthShapes[this.activeMouthIndex];
       if (shape && this.editingMouthIndex < 0) {
         const mouth = await loadImage(shape.src);
-        ctx.drawImage(mouth, this.mouthRegion.x, this.mouthRegion.y, this.mouthRegion.w, this.mouthRegion.h);
+        drawMouthInRegion(ctx, mouth, this.mouthRegion, shape);
       }
     }
     ctx.drawImage(this.art, 0, 0);
@@ -200,7 +201,7 @@ export class DrawingPad {
     const src = this.extractRegion(this.mouthRegion);
     if (this.editingMouthIndex >= 0 && this.editingMouthIndex < this.mouthShapes.length) {
       const current = this.mouthShapes[this.editingMouthIndex]!;
-      this.mouthShapes[this.editingMouthIndex] = { ...current, src };
+      this.mouthShapes[this.editingMouthIndex] = { ...current, src, offsetX: 0, offsetY: 0, scale: 1 };
       this.activeMouthIndex = this.editingMouthIndex;
     } else {
       this.mouthShapes.push({
@@ -208,6 +209,9 @@ export class DrawingPad {
         name: `Mouth ${this.mouthShapes.length + 1}`,
         src,
         sound: "auto",
+        offsetX: 0,
+        offsetY: 0,
+        scale: 1,
       });
       this.activeMouthIndex = this.mouthShapes.length - 1;
       this.editingMouthIndex = -1;
@@ -231,6 +235,9 @@ export class DrawingPad {
         name: base.slice(0, 40),
         src,
         sound: "auto",
+        offsetX: 0,
+        offsetY: 0,
+        scale: 1,
       });
       added += 1;
     }
@@ -247,6 +254,44 @@ export class DrawingPad {
     this.snapshot();
     this.mouthShapes[index] = { ...shape, sound };
     this.notify();
+  }
+
+  currentMouthTransform(): MouthTransform {
+    const index = this.editingMouthIndex >= 0 ? this.editingMouthIndex : this.activeMouthIndex;
+    return mouthTransformOf(this.mouthShapes[index]);
+  }
+
+  async setMouthTransform(partial: Partial<MouthTransform>, record = true): Promise<void> {
+    const index = this.editingMouthIndex >= 0 ? this.editingMouthIndex : this.activeMouthIndex;
+    const shape = this.mouthShapes[index];
+    if (!shape) return;
+    if (record) this.snapshot();
+    const next = { ...mouthTransformOf(shape), ...partial };
+    this.mouthShapes[index] = { ...shape, ...next };
+    if (this.editingMouthIndex === index) await this.redrawEditingMouth();
+    this.notify();
+  }
+
+  async resetMouthTransform(): Promise<void> {
+    await this.setMouthTransform({ offsetX: 0, offsetY: 0, scale: 1 }, true);
+  }
+
+  applyMouthTransformToAll(): void {
+    const current = this.currentMouthTransform();
+    if (!this.mouthShapes.length) return;
+    this.snapshot();
+    this.mouthShapes = this.mouthShapes.map((shape) => ({ ...shape, ...current }));
+    this.notify();
+  }
+
+  private async redrawEditingMouth(): Promise<void> {
+    const shape = this.mouthShapes[this.editingMouthIndex];
+    if (!shape || !this.mouthRegion) return;
+    const img = await loadImage(shape.src);
+    const region = this.mouthRegion;
+    this.ctx.clearRect(region.x, region.y, region.w, region.h);
+    drawMouthInRegion(this.ctx, img, region, shape);
+    this.paint();
   }
 
   clearMouthZone(): void {
@@ -266,7 +311,7 @@ export class DrawingPad {
     this.snapshot();
     const region = this.mouthRegion;
     this.ctx.clearRect(region.x, region.y, region.w, region.h);
-    this.ctx.drawImage(img, region.x, region.y, region.w, region.h);
+    drawMouthInRegion(this.ctx, img, region, shape);
     this.activeMouthIndex = index;
     this.editingMouthIndex = index;
     this.ghostMouthSrc = null;

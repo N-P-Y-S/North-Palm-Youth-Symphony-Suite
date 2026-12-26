@@ -21,8 +21,8 @@
         document.documentElement.dataset.theme = "light";
       }
     </script>
-    <script type="module" crossorigin src="./assets/index-BpYpNV9L.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-C5MIQhvZ.css">
+    <script type="module" crossorigin src="./assets/index-BcXTxZ7y.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-DsFgAzzY.css">
   </head>
   <body>
     <div id="homeScreen" class="home-screen" data-testid="home-screen">
@@ -307,6 +307,21 @@
                 <input id="importMouthShapes" type="file" accept="image/png,image/webp,image/svg+xml,image/*" multiple hidden data-testid="import-mouths" />
               </label>
               <p class="hint mouth-import-tip" data-testid="mouth-import-tip">Best with transparent 400×400 px PNGs (auto-fitted to your mouth box).</p>
+              <div id="mouthTransform" class="mouth-transform" data-testid="mouth-transform">
+                <label>Horizontal Position (X)
+                  <input id="mouthOffsetX" type="range" min="-48" max="48" step="1" value="0" data-testid="mouth-offset-x" />
+                </label>
+                <label>Vertical Position (Y)
+                  <input id="mouthOffsetY" type="range" min="-48" max="48" step="1" value="0" data-testid="mouth-offset-y" />
+                </label>
+                <label>Scale
+                  <input id="mouthScale" type="range" min="0.4" max="2" step="0.05" value="1" data-testid="mouth-scale" />
+                </label>
+                <div class="draw-tools">
+                  <button type="button" id="mouthResetTransform" data-testid="mouth-reset-transform">Reset</button>
+                  <button type="button" id="mouthApplyAll" data-testid="mouth-apply-all">Apply position to all mouths</button>
+                </div>
+              </div>
               <div id="mouthThumbs" class="mouth-thumbs" data-testid="mouth-thumbs"></div>
             </div>
             <button type="button" id="saveDrawing" class="primary wide" data-testid="save-pose">Save to library</button>

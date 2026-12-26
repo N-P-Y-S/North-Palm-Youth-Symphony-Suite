@@ -152,8 +152,19 @@ function smoothViseme(key: string, viseme: Viseme, time: number): Viseme {
   return prev.viseme;
 }
 
-function firstIndex(shapes: MouthShape[], tag: MouthSoundTag): number {
-  return shapes.findIndex((shape) => mouthSoundOf(shape) === tag);
+function matchingIndices(shapes: MouthShape[], tag: MouthSoundTag): number[] {
+  return shapes
+    .map((shape, index) => ({ shape, index }))
+    .filter((item) => mouthSoundOf(item.shape) === tag)
+    .map((item) => item.index);
+}
+
+function cycleTagged(shapes: MouthShape[], tag: MouthSoundTag, time: number): number {
+  const matches = matchingIndices(shapes, tag);
+  if (matches.length === 0) return -1;
+  if (matches.length === 1) return matches[0]!;
+  const cycle = Math.floor(time / 0.14) % matches.length;
+  return matches[cycle]!;
 }
 
 function cycleTalking(shapes: MouthShape[], time: number): number {
@@ -178,7 +189,7 @@ export function mouthIndexFor(
   const tagged = hasTaggedMouths(rig.shapes);
   if (!clip) {
     if (!tagged) return 0;
-    const closed = firstIndex(rig.shapes, "closed");
+    const closed = cycleTagged(rig.shapes, "closed", time);
     return closed >= 0 ? closed : 0;
   }
   const raw = analyzeVisemeAt(clip.buffer, clip.local, project.talkSensitivity);
@@ -191,10 +202,10 @@ export function mouthIndexFor(
   }
 
   if (viseme === "closed") {
-    const closed = firstIndex(rig.shapes, "closed");
+    const closed = cycleTagged(rig.shapes, "closed", time);
     return closed >= 0 ? closed : 0;
   }
-  const match = firstIndex(rig.shapes, viseme);
+  const match = cycleTagged(rig.shapes, viseme, time);
   if (match >= 0) return match;
   return cycleTalking(rig.shapes, time);
 }

@@ -56,6 +56,9 @@ export interface MouthShape {
   name: string;
   src: string;
   sound?: MouthSoundTag;
+  offsetX?: number;
+  offsetY?: number;
+  scale?: number;
 }
 
 export interface MouthRig {

@@ -684,6 +684,17 @@ input[type="text"], input[type="number"], select {
 .studio-tools .hint, .studio-tools h2, .studio-tools label, .studio-tools p { margin: 4px 0; }
 .studio-tools .swatches { margin: 4px 0; }
 .mouth-import-tip { margin: 2px 0 6px; }
+.mouth-transform {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+}
+.mouth-transform label { margin: 0; font-size: 13px; }
+.mouth-transform input[type="range"] { width: 100%; min-height: 28px; }
 .mouth-thumbs { display: grid; gap: 8px; margin-top: 8px; }
 .mouth-thumb {
   display: grid;

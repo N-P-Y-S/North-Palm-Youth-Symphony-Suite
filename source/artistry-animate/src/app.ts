@@ -66,7 +66,7 @@ import {
   type ShortcutMap,
   type ThemeName,
 } from "./settings";
-import { analyzeVisemeAt, resetLipSyncState } from "./lipsync";
+import { analyzeVisemeAt, mouthIndexFor, resetLipSyncState } from "./lipsync";
 import { attachScrollSlider, syncAllScrollSliders } from "./scroll-slider";
 import { makeWiggleFrames } from "./stick";
 import type {
@@ -1675,6 +1675,16 @@ export function startApp(): void {
     $("saveMouthShape").textContent =
       pad.editingMouthIndex >= 0 ? `Update Mouth #${pad.editingMouthIndex + 1}` : "+ Save Mouth";
     $("toolMouthJump").classList.toggle("active", tool === "lasso");
+    const transform = pad.currentMouthTransform();
+    input("mouthOffsetX").value = String(Math.round(transform.offsetX));
+    input("mouthOffsetY").value = String(Math.round(transform.offsetY));
+    input("mouthScale").value = String(transform.scale);
+    const canAdjust = pad.mouthShapes.length > 0 && (pad.editingMouthIndex >= 0 || pad.activeMouthIndex >= 0);
+    input("mouthOffsetX").disabled = !canAdjust;
+    input("mouthOffsetY").disabled = !canAdjust;
+    input("mouthScale").disabled = !canAdjust;
+    button("mouthResetTransform").disabled = !canAdjust;
+    button("mouthApplyAll").disabled = pad.mouthShapes.length < 2;
   }
 
   function renderMouthThumbs(): void {
@@ -1797,6 +1807,23 @@ export function startApp(): void {
     });
     $("saveMouthShape").addEventListener("click", () => {
       pad.saveMouthShape();
+    });
+    const bindMouthSlider = (id: string, key: "offsetX" | "offsetY" | "scale") => {
+      const slider = input(id);
+      slider.addEventListener("pointerdown", () => pad.snapshot());
+      slider.addEventListener("input", () => {
+        void pad.setMouthTransform({ [key]: Number(slider.value) }, false);
+      });
+    };
+    bindMouthSlider("mouthOffsetX", "offsetX");
+    bindMouthSlider("mouthOffsetY", "offsetY");
+    bindMouthSlider("mouthScale", "scale");
+    $("mouthResetTransform").addEventListener("click", () => {
+      void pad.resetMouthTransform();
+    });
+    $("mouthApplyAll").addEventListener("click", () => {
+      pad.applyMouthTransformToAll();
+      toast("Applied this mouth position to every mouth");
     });
     $("addMouthShape").addEventListener("click", () => {
       pad.clearMouthZone();
@@ -2532,7 +2559,12 @@ export function startApp(): void {
     if (version) version.textContent = `Artistry Animate ${APP_VERSION}`;
     const homeVersion = document.querySelector("[data-testid='home-version']");
     if (homeVersion) homeVersion.textContent = APP_VERSION;
-    (window as unknown as { __aaLipsync?: unknown }).__aaLipsync = { analyzeVisemeAt };
+    (window as unknown as { __aaLipsync?: unknown }).__aaLipsync = {
+      analyzeVisemeAt,
+      setAudioBuffer,
+      mouthIndexFor: (rig: unknown, project: unknown, time: number) =>
+        mouthIndexFor(rig as never, project as never, time, getAudioBuffer),
+    };
     bindInspector();
     bindStage();
     bindTimeline();

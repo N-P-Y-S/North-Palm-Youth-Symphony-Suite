@@ -103,6 +103,9 @@ function normalizeAssets(assets: Asset[] | undefined): Asset[] {
         shapes: asset.mouthRig.shapes.map((shape) => ({
           ...shape,
           sound: asMouthSound(shape.sound),
+          offsetX: Number.isFinite(shape.offsetX) ? shape.offsetX : 0,
+          offsetY: Number.isFinite(shape.offsetY) ? shape.offsetY : 0,
+          scale: Number.isFinite(shape.scale) && Number(shape.scale) > 0 ? shape.scale : 1,
         })),
       },
     };
