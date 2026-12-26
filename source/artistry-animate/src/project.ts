@@ -2,8 +2,8 @@ import { makeSampleTalkTrack } from "./audio";
 import { uid } from "./ids";
 import { cloneTransform, defaultCamera } from "./keyframes";
 import { createStarterLibrary, findAsset } from "./stick";
-import type { Aspect, CameraKeyframe, Clip, Interp, Project, Track, Transform, TransformKeyframe } from "./types";
-import { DEFAULT_TALK_SENSITIVITY, LANDSCAPE, PORTRAIT } from "./types";
+import type { Aspect, CameraKeyframe, Clip, Interp, Project, Track, TrackKind, Transform, TransformKeyframe } from "./types";
+import { DEFAULT_TALK_SENSITIVITY, LANDSCAPE, MAX_TRACKS_PER_KIND, PORTRAIT } from "./types";
 
 export function defaultTransform(project: Pick<Project, "width" | "height">, extras: Partial<Transform> = {}): Transform {
   return {
@@ -36,24 +36,62 @@ export function makeClip(partial: Partial<Clip> & Pick<Clip, "name" | "start" | 
     audioDuration: partial.audioDuration,
     soundtrackId: partial.soundtrackId,
     customSfxId: partial.customSfxId,
+    transitionOut: partial.transitionOut ?? "cut",
+  };
+}
+
+const TRACK_LABELS: Record<TrackKind, string> = {
+  voice: "Soundtrack",
+  character: "Character",
+  prop: "Props & Photos",
+  text: "Pop-In Text",
+  camera: "Camera",
+  sfx: "Sound Effects",
+};
+
+export function trackLabel(kind: TrackKind): string {
+  return TRACK_LABELS[kind];
+}
+
+export function tracksOfKind(project: Project, kind: TrackKind): Track[] {
+  return project.tracks.filter((track) => track.kind === kind);
+}
+
+export function firstTrack(project: Project, kind: TrackKind): Track | undefined {
+  return project.tracks.find((track) => track.kind === kind);
+}
+
+export function makeTrack(kind: TrackKind, index: number): Track {
+  const base = TRACK_LABELS[kind];
+  return {
+    id: uid("track"),
+    name: index <= 1 ? base : `${base} ${index}`,
+    kind,
+    clips: [],
+    locked: false,
   };
 }
 
 export function defaultTracks(): Track[] {
   return [
-    { id: uid("track"), name: "Soundtrack", kind: "voice", clips: [] },
-    { id: uid("track"), name: "Character", kind: "character", clips: [] },
-    { id: uid("track"), name: "Props & Photos", kind: "prop", clips: [] },
-    { id: uid("track"), name: "Pop-In Text", kind: "text", clips: [] },
-    { id: uid("track"), name: "Camera", kind: "camera", clips: [] },
-    { id: uid("track"), name: "Sound Effects", kind: "sfx", clips: [] },
+    makeTrack("voice", 1),
+    makeTrack("character", 1),
+    makeTrack("prop", 1),
+    makeTrack("text", 1),
+    makeTrack("camera", 1),
+    makeTrack("sfx", 1),
   ];
 }
 
-export function createEmptyProject(title: string, aspect: Aspect): Project {
+export function canAddTrack(project: Project, kind: TrackKind): boolean {
+  if (kind === "camera") return false;
+  return tracksOfKind(project, kind).length < MAX_TRACKS_PER_KIND;
+}
+
+export function createEmptyProject(title: string, aspect: Aspect, folderId: string | null = null): Project {
   const size = aspect === "portrait" ? PORTRAIT : LANDSCAPE;
   return {
-    version: 2,
+    version: 3,
     id: uid("project"),
     title: title.trim() || "Untitled Story",
     fps: 24,
@@ -67,6 +105,7 @@ export function createEmptyProject(title: string, aspect: Aspect): Project {
     talkSensitivity: DEFAULT_TALK_SENSITIVITY,
     voiceover: null,
     updatedAt: Date.now(),
+    folderId,
   };
 }
 
@@ -78,10 +117,10 @@ function keys(points: { t: number; transform: Transform; interp?: Interp }[]): T
   }));
 }
 
-function camKeys(points: { t: number; zoom: number; panX: number; panY: number; interp?: Interp }[]): CameraKeyframe[] {
+function camKeys(points: { t: number; zoom: number; panX: number; panY: number; rotation?: number; interp?: Interp }[]): CameraKeyframe[] {
   return points.map((point) => ({
     t: point.t,
-    camera: { zoom: point.zoom, panX: point.panX, panY: point.panY },
+    camera: { zoom: point.zoom, panX: point.panX, panY: point.panY, rotation: point.rotation ?? 0 },
     interp: point.interp ?? "smooth",
   }));
 }
@@ -103,12 +142,12 @@ export function createSampleProject(): Project {
   const shocked = findAsset(project.assets, "Arms Up / Shocked");
   const sweat = findAsset(project.assets, "Sweat Drop");
   const sparkle = findAsset(project.assets, "Sparkle");
-  const voice = project.tracks.find((track) => track.kind === "voice")!;
-  const character = project.tracks.find((track) => track.kind === "character")!;
-  const props = project.tracks.find((track) => track.kind === "prop")!;
-  const text = project.tracks.find((track) => track.kind === "text")!;
-  const camera = project.tracks.find((track) => track.kind === "camera")!;
-  const sfx = project.tracks.find((track) => track.kind === "sfx")!;
+  const voice = firstTrack(project, "voice")!;
+  const character = firstTrack(project, "character")!;
+  const props = firstTrack(project, "prop")!;
+  const text = firstTrack(project, "text")!;
+  const camera = firstTrack(project, "camera")!;
+  const sfx = firstTrack(project, "sfx")!;
 
   voice.clips.push(
     makeClip({
@@ -227,6 +266,14 @@ export function createSampleProject(): Project {
 
 export function cloneProject(project: Project): Project {
   return structuredClone(project);
+}
+
+export function duplicateProject(project: Project, title?: string): Project {
+  const copy = cloneProject(project);
+  copy.id = uid("project");
+  copy.title = title ?? `${project.title} copy`;
+  copy.updatedAt = Date.now();
+  return copy;
 }
 
 export { defaultCamera };

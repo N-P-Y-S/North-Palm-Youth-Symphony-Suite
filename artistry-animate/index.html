@@ -12,25 +12,72 @@
       content="Artistry Animate — a friendly storytime animation studio for stick-figure videos."
     />
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&display=swap" rel="stylesheet" />
     <title>Artistry Animate</title>
-    <script type="module" crossorigin src="./assets/index-BJqsGcw0.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-iZRMeLda.css">
+    <script>
+      try {
+        var storedTheme = localStorage.getItem("artistry_animate_theme");
+        document.documentElement.dataset.theme = storedTheme === "dark" ? "dark" : "light";
+      } catch (e) {
+        document.documentElement.dataset.theme = "light";
+      }
+    </script>
+    <script type="module" crossorigin src="./assets/index-BH190MQM.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-DLw7l-g6.css">
   </head>
   <body>
-    <div id="app">
+    <div id="homeScreen" class="home-screen" data-testid="home-screen">
+      <div class="home-hero">
+        <img class="home-art" src="./splash-hero.svg" alt="Funny up-close portrait of the blue-shirt stick-figure hero" data-testid="home-art" />
+        <div class="home-copy">
+          <p class="home-kicker">Storytime animation studio</p>
+          <h1 class="home-title" data-testid="home-title">Artistry Animate</h1>
+          <p class="home-sub">Make stick-figure cartoons with auto-keyframes, a tactile camera, talking mouths, and cartoon sound.</p>
+          <div class="home-actions">
+            <button type="button" id="homeNew" class="primary" data-testid="home-new">New Project</button>
+            <button type="button" id="homeSample" data-testid="home-sample">Try Sample Project</button>
+            <button type="button" id="homeSettings" class="icon-btn" data-testid="home-settings" aria-label="Settings">⚙️</button>
+          </div>
+        </div>
+      </div>
+
+      <section class="home-library" data-testid="home-library">
+        <div class="home-library-head">
+          <h2>Saved Animations</h2>
+          <button type="button" id="homeNewFolder" data-testid="new-folder">New Folder</button>
+        </div>
+        <div id="folderTabs" class="folder-tabs" data-testid="folder-tabs"></div>
+        <div id="projectGrid" class="project-grid" data-testid="project-grid"></div>
+      </section>
+    </div>
+
+    <div id="app" class="hidden">
       <header class="topbar">
-        <div class="brand">
-          <strong>Artistry Animate <span class="ver">v2</span></strong>
-          <span id="projectTitleLabel">Untitled Story</span>
+        <div class="top-left">
+          <button type="button" id="btnHome" data-testid="btn-home">Home</button>
+          <button type="button" id="projectTitleBtn" class="title-btn" data-testid="project-title">Untitled Story</button>
+          <span id="savedIndicator" class="saved-indicator" data-testid="saved-indicator">Saved</span>
         </div>
         <div class="top-actions">
-          <button type="button" id="btnNew" data-testid="new-project">New Project</button>
-          <button type="button" id="btnSample" data-testid="try-sample">Try Sample Project</button>
-          <button type="button" id="btnSaveJson">Export Backup</button>
-          <label class="file-btn">
-            Import Backup
-            <input id="importJson" type="file" accept="application/json,.json" hidden />
-          </label>
+          <button type="button" id="btnUndo" data-testid="undo" disabled>Undo</button>
+          <button type="button" id="btnRedo" data-testid="redo" disabled>Redo</button>
+          <div class="menu-wrap">
+            <button type="button" id="btnFile" data-testid="file-menu">File ▾</button>
+            <div id="fileMenu" class="file-menu hidden" data-testid="file-dropdown">
+              <button type="button" id="menuSave" data-testid="menu-save">Save Current Project</button>
+              <button type="button" id="menuLoad" data-testid="menu-load">Load Project</button>
+              <button type="button" id="menuNew" data-testid="menu-new">New Project</button>
+              <button type="button" id="menuSample" data-testid="menu-sample">Sample Project</button>
+              <button type="button" id="menuExportBackup" data-testid="menu-export-backup">Export Backup</button>
+              <label class="file-btn menu-file">
+                Import Backup
+                <input id="importJson" type="file" accept="application/json,.json" hidden />
+              </label>
+              <button type="button" id="menuSettings" data-testid="menu-settings">Settings</button>
+            </div>
+          </div>
           <button type="button" id="btnExport" class="primary" data-testid="export-video">Export Video</button>
         </div>
       </header>
@@ -46,7 +93,7 @@
           </div>
 
           <section class="tab-panel active" data-panel="library">
-            <p class="hint">Pick a pose or prop, then place it on the stage at the playhead.</p>
+            <p class="hint">Tap Place on Stage, or drag a character or prop onto the preview.</p>
             <button type="button" id="placeAsset" class="primary" data-testid="place-asset">Place on Stage</button>
             <button type="button" id="editAsset" data-testid="edit-asset">Edit in Drawing Studio</button>
             <h2>Stick-figure poses</h2>
@@ -65,7 +112,7 @@
           </section>
 
           <section class="tab-panel" data-panel="photos">
-            <p class="hint">Drop in a PNG, JPG, or WebP. Photos move, resize, and keyframe just like characters.</p>
+            <p class="hint">Drop in a PNG, JPG, or WebP. Drag a photo onto the preview, or tap Place photo on Stage.</p>
             <label class="file-btn wide">
               Upload photo or screenshot
               <input id="photoUpload" type="file" accept="image/png,image/jpeg,image/webp" hidden />
@@ -112,6 +159,7 @@
             <button type="button" id="camZoomIn" data-testid="cam-zoom-in">+</button>
             <button type="button" id="camZoomOut" data-testid="cam-zoom-out">−</button>
             <button type="button" id="camReset" data-testid="cam-reset">Reset View</button>
+            <button type="button" id="camResetLevel" data-testid="cam-reset-level">Reset Horizontal Level (0°)</button>
             <span id="aspectLabel" class="pill">16:9</span>
           </div>
           <div class="stage-frame" id="stageFrame">
@@ -122,7 +170,6 @@
             <button type="button" id="btnPlayPause" class="primary play-btn" data-testid="play-pause">Play</button>
             <span id="timeLabel" data-testid="time-label">0:00:00</span>
           </div>
-          <p class="hint center">Select a clip, then drag to move. Corner and edge handles resize. The top handle rotates. Move the playhead and pose again to auto-keyframe.</p>
         </section>
 
         <aside class="panel right-panel">
@@ -140,13 +187,18 @@
                 </select>
               </label>
             </div>
+            <div id="itemResetRow" class="draw-tools">
+              <button type="button" id="resetItemRotation" data-testid="reset-item-rotation">Reset Rotation (0°)</button>
+              <button type="button" id="resetItemSize" data-testid="reset-item-size">Reset Size</button>
+            </div>
             <div id="keyframePanel">
               <h2>Keyframes</h2>
-              <p class="hint">Move or resize on the stage to record a keyframe at the red playhead.</p>
+              <p class="hint">Move, scale, or rotate on the stage to record a keyframe at the red playhead.</p>
               <div class="draw-tools">
                 <button type="button" id="interpSmooth" data-testid="interp-smooth">Smooth Glide</button>
                 <button type="button" id="interpSnap" data-testid="interp-snap">Instant Snap</button>
                 <button type="button" id="deleteKeyframe" data-testid="delete-keyframe">Delete Keyframe</button>
+                <button type="button" id="resetCamLevel" data-testid="reset-cam-level">Reset Horizontal Level (0°)</button>
               </div>
               <div id="keyframeList" class="keyframe-list" data-testid="keyframe-list"></div>
             </div>
@@ -154,10 +206,18 @@
         </aside>
       </main>
 
+      <div class="split-bar" id="splitBar" data-testid="split-bar">
+        <div class="split-line"></div>
+        <button type="button" class="split-handle" id="splitHandle" data-testid="split-handle" aria-label="Drag to resize preview and timeline">⇕</button>
+      </div>
+
       <section class="timeline-panel">
         <div class="timeline-toolbar">
           <strong>Timeline</strong>
-          <button type="button" id="btnEraseClip" class="danger" data-testid="erase-clip">Erase</button>
+          <button type="button" id="btnPrevKey" data-testid="prev-keyframe">◀ KF</button>
+          <button type="button" id="btnNextKey" data-testid="next-keyframe">KF ▶</button>
+          <button type="button" id="btnEraseKeyframe" data-testid="erase-keyframe">Erase Keyframe</button>
+          <button type="button" id="btnEraseClip" class="danger" data-testid="erase-clip">Erase Clip</button>
           <button type="button" id="btnSplitClip" data-testid="split-clip">Split / Splice</button>
           <button type="button" id="btnSliceClip" data-testid="slice-clip">Slice</button>
           <label>Zoom <input id="timelineZoom" type="range" min="40" max="160" value="80" /></label>
@@ -229,17 +289,6 @@
       </div>
     </div>
 
-    <div id="welcome" class="modal" data-testid="welcome">
-      <div class="modal-card">
-        <h1>Welcome to Artistry Animate v2</h1>
-        <p>Move characters, props, photos, and text to auto-keyframe. Frame shots with the tactile camera. Draw talking mouths that follow the soundtrack.</p>
-        <div class="modal-actions">
-          <button type="button" id="welcomeSample" class="primary" data-testid="welcome-sample">Try Sample Project</button>
-          <button type="button" id="welcomeFresh" data-testid="welcome-fresh">Start Fresh</button>
-        </div>
-      </div>
-    </div>
-
     <div id="newModal" class="modal hidden">
       <div class="modal-card">
         <h1>New project</h1>
@@ -263,6 +312,24 @@
       </div>
     </div>
 
+    <div id="settingsModal" class="modal hidden" data-testid="settings-modal">
+      <div class="modal-card settings-card">
+        <h1>Settings</h1>
+        <p class="version-line" data-testid="settings-version">Artistry Animate v3.0</p>
+        <label class="choice">
+          <input id="themeToggle" type="checkbox" data-testid="theme-toggle" />
+          Dark mode
+        </label>
+        <h2>Keyboard Shortcuts</h2>
+        <p class="hint">Click a shortcut, then press the new key. Rotate and timeline-scroll modifiers can be Shift, Ctrl, or Alt.</p>
+        <div id="shortcutList" class="shortcut-list" data-testid="shortcut-list"></div>
+        <div class="modal-actions">
+          <button type="button" id="resetShortcuts" data-testid="reset-shortcuts">Reset to Defaults</button>
+          <button type="button" id="closeSettings" class="primary">Close</button>
+        </div>
+      </div>
+    </div>
+
     <div id="exportModal" class="modal hidden">
       <div class="modal-card">
         <h1>Exporting video</h1>
@@ -270,6 +337,17 @@
         <div class="progress"><i id="exportBar"></i></div>
       </div>
     </div>
+
+    <div id="transitionPopover" class="popover hidden" data-testid="transition-popover">
+      <button type="button" data-transition="cut">Cut Straight</button>
+      <button type="button" data-transition="fade">Fade</button>
+      <button type="button" data-transition="dissolve">Dissolve</button>
+    </div>
+
+    <div id="trackMenu" class="popover hidden" data-testid="track-menu"></div>
+    <div id="toast" class="toast hidden" data-testid="toast"></div>
+    <div id="dragGhost" class="drag-ghost hidden" data-testid="drag-ghost"></div>
+    <input id="renameInput" class="rename-input hidden" type="text" />
 
   </body>
 </html>

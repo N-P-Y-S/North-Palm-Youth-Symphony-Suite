@@ -1,5 +1,5 @@
 import { uid } from "./ids";
-import { cloneCamera, cloneTransform, defaultCamera } from "./keyframes";
+import { cloneTransform, defaultCamera, normalizeCamera } from "./keyframes";
 import { defaultTracks, makeClip } from "./project";
 import type {
   Asset,
@@ -12,6 +12,7 @@ import type {
   TransformKeyframe,
   V1Clip,
   V1Project,
+  V2Project,
 } from "./migrate-types";
 import { DEFAULT_TALK_SENSITIVITY } from "./types";
 
@@ -31,11 +32,11 @@ function migrateClip(clip: V1Clip): Clip {
   }
   let cameraKeyframes: CameraKeyframe[] | undefined;
   if (clip.camera) {
-    cameraKeyframes = [{ t: 0, camera: cloneCamera(clip.camera), interp: "smooth" }];
+    cameraKeyframes = [{ t: 0, camera: normalizeCamera(clip.camera), interp: "smooth" }];
     if (clip.tween?.enabled && clip.cameraEnd) {
       cameraKeyframes.push({
         t: Math.max(1 / 24, clip.duration),
-        camera: cloneCamera(clip.cameraEnd),
+        camera: normalizeCamera(clip.cameraEnd),
         interp: asInterp(clip.tween.easing),
       });
     }
@@ -54,43 +55,79 @@ function migrateClip(clip: V1Clip): Clip {
     sfxId: clip.sfxId,
     audioSrc: clip.audioSrc,
     audioOffset: 0,
+    transitionOut: "cut",
   };
 }
 
 function ensureTracks(tracks: Track[] | undefined): Track[] {
-  const next = tracks?.length ? tracks : defaultTracks();
+  const next = tracks?.length ? tracks.map((track) => ({ ...track, locked: Boolean(track.locked) })) : defaultTracks();
   const kinds = new Set(next.map((track) => track.kind));
   for (const track of defaultTracks()) {
     if (!kinds.has(track.kind)) next.push(track);
   }
   const voice = next.find((track) => track.kind === "voice");
-  if (voice) voice.name = "Soundtrack";
+  if (voice && (voice.name === "Voice" || voice.name === "Voiceover")) voice.name = "Soundtrack";
+  return next;
+}
+
+function normalizeClip(track: Track, clip: Clip): void {
+  clip.transitionOut = clip.transitionOut ?? "cut";
+  clip.keyframes = clip.keyframes?.length
+    ? clip.keyframes
+    : [{ t: 0, transform: cloneTransform(clip.transform), interp: "smooth" }];
+  if (track.kind === "camera") {
+    if (!clip.cameraKeyframes?.length) {
+      clip.cameraKeyframes = [{ t: 0, camera: defaultCamera(), interp: "smooth" }];
+    } else {
+      clip.cameraKeyframes = clip.cameraKeyframes.map((key) => ({
+        ...key,
+        camera: normalizeCamera(key.camera),
+      }));
+    }
+  }
+}
+
+function toV3(project: Omit<Project, "version" | "folderId"> & { version?: number; folderId?: string | null }): Project {
+  const next: Project = {
+    version: 3,
+    id: project.id || uid("project"),
+    title: project.title || "Untitled Story",
+    fps: 24,
+    aspect: project.aspect === "portrait" ? "portrait" : "landscape",
+    width: project.width || 1280,
+    height: project.height || 720,
+    assets: project.assets ?? [],
+    tracks: ensureTracks(project.tracks),
+    soundtrack: project.soundtrack ?? [],
+    customSfx: project.customSfx ?? [],
+    talkSensitivity: project.talkSensitivity ?? DEFAULT_TALK_SENSITIVITY,
+    voiceover: project.voiceover ?? null,
+    updatedAt: project.updatedAt || Date.now(),
+    folderId: project.folderId ?? null,
+  };
+  for (const track of next.tracks) {
+    track.locked = Boolean(track.locked);
+    for (const clip of track.clips) normalizeClip(track, clip);
+  }
   return next;
 }
 
 export function migrateProject(raw: unknown): Project | null {
   if (!raw || typeof raw !== "object") return null;
-  const data = raw as Partial<Project> & Partial<V1Project>;
+  const data = raw as Partial<Project> & Partial<V1Project> & Partial<V2Project>;
   if (!Array.isArray(data.tracks) || !Array.isArray(data.assets)) return null;
 
-  if (data.version === 2) {
-    const project = data as Project;
-    project.soundtrack = project.soundtrack ?? [];
-    project.customSfx = project.customSfx ?? [];
-    project.talkSensitivity = project.talkSensitivity ?? DEFAULT_TALK_SENSITIVITY;
-    project.voiceover = project.voiceover ?? null;
-    project.tracks = ensureTracks(project.tracks);
-    for (const track of project.tracks) {
-      for (const clip of track.clips) {
-        clip.keyframes = clip.keyframes?.length
-          ? clip.keyframes
-          : [{ t: 0, transform: cloneTransform(clip.transform), interp: "smooth" }];
-        if (track.kind === "camera" && !clip.cameraKeyframes?.length) {
-          clip.cameraKeyframes = [{ t: 0, camera: defaultCamera(), interp: "smooth" }];
-        }
-      }
-    }
-    return project;
+  if (data.version === 3 || data.version === 2) {
+    const project = data as V2Project;
+    return toV3({
+      ...project,
+      soundtrack: project.soundtrack ?? [],
+      customSfx: project.customSfx ?? [],
+      talkSensitivity: project.talkSensitivity ?? DEFAULT_TALK_SENSITIVITY,
+      voiceover: project.voiceover ?? null,
+      tracks: ensureTracks(project.tracks),
+      folderId: project.folderId ?? null,
+    });
   }
 
   if (data.version !== 1) return null;
@@ -102,6 +139,7 @@ export function migrateProject(raw: unknown): Project | null {
       name: track.kind === "voice" ? "Soundtrack" : track.name,
       kind: track.kind,
       clips: track.clips.map(migrateClip),
+      locked: false,
     })),
   );
   if (v1.voiceover?.src) {
@@ -128,8 +166,7 @@ export function migrateProject(raw: unknown): Project | null {
       );
     }
   }
-  return {
-    version: 2,
+  return toV3({
     id: v1.id || uid("project"),
     title: v1.title || "Untitled Story",
     fps: 24,
@@ -143,5 +180,7 @@ export function migrateProject(raw: unknown): Project | null {
     talkSensitivity: DEFAULT_TALK_SENSITIVITY,
     voiceover: v1.voiceover ?? null,
     updatedAt: v1.updatedAt || Date.now(),
-  };
+    folderId: null,
+  });
 }
+

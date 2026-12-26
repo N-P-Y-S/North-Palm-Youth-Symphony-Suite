@@ -1,49 +1,182 @@
+import { migrateProject } from "./migrate";
+import type { Folder, Project, ProjectSummary } from "./types";
+
 const DB_NAME = "artistry-animate";
-const STORE = "projects";
-const CURRENT_KEY = "current";
+const PROJECTS = "projects";
+const FOLDERS = "folders";
+const META = "meta";
+const LEGACY_KEY = "current";
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, 1);
+    const request = indexedDB.open(DB_NAME, 2);
     request.onupgradeneeded = () => {
       const db = request.result;
-      if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE);
+      if (!db.objectStoreNames.contains(PROJECTS)) db.createObjectStore(PROJECTS);
+      if (!db.objectStoreNames.contains(FOLDERS)) db.createObjectStore(FOLDERS);
+      if (!db.objectStoreNames.contains(META)) db.createObjectStore(META);
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error ?? new Error("IndexedDB failed"));
   });
 }
 
-export async function saveProject(project: unknown): Promise<void> {
-  const db = await openDb();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE, "readwrite");
-    tx.objectStore(STORE).put(project, CURRENT_KEY);
+function txDone(tx: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
     tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error ?? new Error("Save failed"));
+    tx.onerror = () => reject(tx.error ?? new Error("IndexedDB transaction failed"));
   });
-  db.close();
 }
 
-export async function loadProject(): Promise<unknown | null> {
-  const db = await openDb();
-  const value = await new Promise<unknown | null>((resolve, reject) => {
-    const tx = db.transaction(STORE, "readonly");
-    const request = tx.objectStore(STORE).get(CURRENT_KEY);
-    request.onsuccess = () => resolve(request.result ?? null);
-    request.onerror = () => reject(request.error ?? new Error("Load failed"));
+function requestValue<T>(request: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error ?? new Error("IndexedDB request failed"));
   });
-  db.close();
-  return value;
+}
+
+async function withDb<T>(fn: (db: IDBDatabase) => Promise<T>): Promise<T> {
+  const db = await openDb();
+  try {
+    return await fn(db);
+  } finally {
+    db.close();
+  }
+}
+
+export async function migrateLegacyStore(): Promise<Project | null> {
+  return withDb(async (db) => {
+    const tx = db.transaction([PROJECTS, META], "readwrite");
+    const store = tx.objectStore(PROJECTS);
+    const legacy = await requestValue(store.get(LEGACY_KEY));
+    if (!legacy) {
+      await txDone(tx);
+      return null;
+    }
+    const project = migrateProject(legacy);
+    if (project) {
+      store.put(project, project.id);
+      store.delete(LEGACY_KEY);
+      tx.objectStore(META).put(project.id, "currentId");
+    } else {
+      store.delete(LEGACY_KEY);
+    }
+    await txDone(tx);
+    return project;
+  });
+}
+
+export async function saveProject(project: Project): Promise<void> {
+  project.updatedAt = Date.now();
+  await withDb(async (db) => {
+    const tx = db.transaction([PROJECTS, META], "readwrite");
+    tx.objectStore(PROJECTS).put(project, project.id);
+    tx.objectStore(META).put(project.id, "currentId");
+    await txDone(tx);
+  });
+}
+
+export async function loadProjectById(id: string): Promise<Project | null> {
+  return withDb(async (db) => {
+    const tx = db.transaction(PROJECTS, "readonly");
+    const raw = await requestValue(tx.objectStore(PROJECTS).get(id));
+    await txDone(tx);
+    return migrateProject(raw);
+  });
+}
+
+export async function loadCurrentProject(): Promise<Project | null> {
+  await migrateLegacyStore();
+  return withDb(async (db) => {
+    const tx = db.transaction([PROJECTS, META], "readonly");
+    const currentId = (await requestValue(tx.objectStore(META).get("currentId"))) as string | undefined;
+    if (currentId) {
+      const raw = await requestValue(tx.objectStore(PROJECTS).get(currentId));
+      await txDone(tx);
+      const migrated = migrateProject(raw);
+      if (migrated) return migrated;
+    } else {
+      await txDone(tx);
+    }
+    return null;
+  });
+}
+
+export async function deleteProject(id: string): Promise<void> {
+  await withDb(async (db) => {
+    const tx = db.transaction([PROJECTS, META], "readwrite");
+    tx.objectStore(PROJECTS).delete(id);
+    const currentId = (await requestValue(tx.objectStore(META).get("currentId"))) as string | undefined;
+    if (currentId === id) tx.objectStore(META).delete("currentId");
+    await txDone(tx);
+  });
+}
+
+export async function listProjectSummaries(): Promise<ProjectSummary[]> {
+  await migrateLegacyStore();
+  return withDb(async (db) => {
+    const tx = db.transaction(PROJECTS, "readonly");
+    const values = await requestValue(tx.objectStore(PROJECTS).getAll());
+    await txDone(tx);
+    const summaries: ProjectSummary[] = [];
+    for (const raw of values) {
+      const project = migrateProject(raw);
+      if (!project) continue;
+      summaries.push({
+        id: project.id,
+        title: project.title,
+        folderId: project.folderId ?? null,
+        aspect: project.aspect,
+        updatedAt: project.updatedAt,
+      });
+    }
+    return summaries.sort((a, b) => b.updatedAt - a.updatedAt);
+  });
+}
+
+export async function listFolders(): Promise<Folder[]> {
+  return withDb(async (db) => {
+    const tx = db.transaction(FOLDERS, "readonly");
+    const values = (await requestValue(tx.objectStore(FOLDERS).getAll())) as Folder[];
+    await txDone(tx);
+    return values.sort((a, b) => a.createdAt - b.createdAt);
+  });
+}
+
+export async function saveFolder(folder: Folder): Promise<void> {
+  await withDb(async (db) => {
+    const tx = db.transaction(FOLDERS, "readwrite");
+    tx.objectStore(FOLDERS).put(folder, folder.id);
+    await txDone(tx);
+  });
+}
+
+export async function deleteFolder(id: string): Promise<void> {
+  const summaries = await listProjectSummaries();
+  await withDb(async (db) => {
+    const tx = db.transaction([FOLDERS, PROJECTS], "readwrite");
+    tx.objectStore(FOLDERS).delete(id);
+    for (const summary of summaries) {
+      if (summary.folderId !== id) continue;
+      const raw = await requestValue(tx.objectStore(PROJECTS).get(summary.id));
+      const project = migrateProject(raw);
+      if (!project) continue;
+      project.folderId = null;
+      tx.objectStore(PROJECTS).put(project, project.id);
+    }
+    await txDone(tx);
+  });
 }
 
 export async function clearProject(): Promise<void> {
-  const db = await openDb();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE, "readwrite");
-    tx.objectStore(STORE).delete(CURRENT_KEY);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error ?? new Error("Clear failed"));
+  await withDb(async (db) => {
+    const tx = db.transaction([PROJECTS, META], "readwrite");
+    tx.objectStore(META).delete("currentId");
+    await txDone(tx);
   });
-  db.close();
+}
+
+/** @deprecated v2 compatibility — loads the current project if present. */
+export async function loadProject(): Promise<unknown | null> {
+  return loadCurrentProject();
 }

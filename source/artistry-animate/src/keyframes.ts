@@ -13,11 +13,25 @@ export function cloneTransform(transform: Transform): Transform {
 }
 
 export function cloneCamera(camera: CameraState): CameraState {
-  return { ...camera };
+  return {
+    zoom: camera.zoom,
+    panX: camera.panX,
+    panY: camera.panY,
+    rotation: camera.rotation ?? 0,
+  };
 }
 
 export function defaultCamera(): CameraState {
-  return { zoom: 1, panX: 0, panY: 0 };
+  return { zoom: 1, panX: 0, panY: 0, rotation: 0 };
+}
+
+export function normalizeCamera(camera: Partial<CameraState> | undefined): CameraState {
+  return {
+    zoom: camera?.zoom ?? 1,
+    panX: camera?.panX ?? 0,
+    panY: camera?.panY ?? 0,
+    rotation: camera?.rotation ?? 0,
+  };
 }
 
 export function sortedTransformKeys(clip: Clip): TransformKeyframe[] {
@@ -29,7 +43,7 @@ export function sortedTransformKeys(clip: Clip): TransformKeyframe[] {
 
 export function sortedCameraKeys(clip: Clip): CameraKeyframe[] {
   const keys = clip.cameraKeyframes?.length
-    ? clip.cameraKeyframes
+    ? clip.cameraKeyframes.map((key) => ({ ...key, camera: normalizeCamera(key.camera) }))
     : [{ t: 0, camera: defaultCamera(), interp: "smooth" as Interp }];
   return [...keys].sort((a, b) => a.t - b.t);
 }
@@ -48,6 +62,7 @@ function mixCamera(a: CameraState, b: CameraState, t: number): CameraState {
     zoom: lerp(a.zoom, b.zoom, t),
     panX: lerp(a.panX, b.panX, t),
     panY: lerp(a.panY, b.panY, t),
+    rotation: lerp(a.rotation ?? 0, b.rotation ?? 0, t),
   };
 }
 
