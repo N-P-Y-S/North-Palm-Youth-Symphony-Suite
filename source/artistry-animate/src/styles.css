@@ -12,6 +12,13 @@
   font-display: swap;
 }
 
+@font-face {
+  font-family: "Roboto";
+  src: url("./fonts/Roboto-Medium.ttf") format("truetype");
+  font-weight: 500;
+  font-display: swap;
+}
+
 :root {
   color-scheme: light;
   --bg: #eef2f6;
@@ -104,6 +111,7 @@ html[data-theme="dark"] body:has(#homeScreen:not(.hidden)) {
   margin: 0 auto;
   display: grid;
   gap: 18px;
+  padding-bottom: 8px;
 }
 .home-hero {
   display: flex;
@@ -218,6 +226,145 @@ html[data-theme="dark"] .home-gear {
   background: radial-gradient(circle at 50% 35%, #162c4a, #0e1d33);
   box-shadow: 0 8px 22px rgba(0, 0, 0, 0.4), 0 0 0 6px rgba(212, 175, 55, 0.05);
 }
+.home-account-bar {
+  position: sticky;
+  bottom: 8px;
+  z-index: 6;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 12px 8px 6px;
+  background: linear-gradient(180deg, rgba(8, 21, 37, 0), rgba(8, 21, 37, 0.92) 28%, rgba(8, 21, 37, 0.96));
+}
+html:not([data-theme="dark"]) .home-account-bar {
+  background: linear-gradient(180deg, rgba(247, 244, 236, 0), rgba(247, 244, 236, 0.94) 28%, rgba(247, 244, 236, 0.98));
+}
+.home-cloud-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+.cloud-setup-note {
+  margin: 0;
+  font-weight: 700;
+  color: #1d4b86;
+}
+html[data-theme="dark"] .cloud-setup-note { color: #e8d48b; }
+html .home-screen button.google-signin-btn:not(.primary):not(.home-gear),
+html[data-theme="dark"] .home-screen button.google-signin-btn:not(.primary):not(.home-gear),
+html .home-screen button.google-signin-btn:not(.primary):not(.home-gear):hover,
+html[data-theme="dark"] .home-screen button.google-signin-btn:not(.primary):not(.home-gear):hover,
+html .home-screen button.google-signin-btn:not(.primary):not(.home-gear):focus-visible,
+html[data-theme="dark"] .home-screen button.google-signin-btn:not(.primary):not(.home-gear):focus-visible {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 44px;
+  min-width: 220px;
+  padding: 0 16px 0 14px;
+  border-radius: 999px;
+  border: 1px solid #747775;
+  background: #ffffff;
+  color: #1f1f1f;
+  box-shadow: none;
+  font-family: Roboto, Arial, sans-serif;
+  font-weight: 500;
+  font-size: 15px;
+  line-height: 20px;
+  letter-spacing: 0.01em;
+}
+html .home-screen button.google-signin-btn:not(.primary):not(.home-gear):hover,
+html[data-theme="dark"] .home-screen button.google-signin-btn:not(.primary):not(.home-gear):hover { background: #f8f9fa; }
+html .home-screen button.google-signin-btn:not(.primary):not(.home-gear):focus-visible,
+html[data-theme="dark"] .home-screen button.google-signin-btn:not(.primary):not(.home-gear):focus-visible {
+  outline: 2px solid #0b57d0;
+  outline-offset: 2px;
+}
+.google-signin-g {
+  width: 20px;
+  height: 20px;
+  display: block;
+  flex: 0 0 20px;
+}
+.home-account-chip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  max-width: min(520px, 100%);
+  padding: 8px 12px;
+  border-radius: 999px;
+  background: rgba(255, 253, 248, 0.92);
+  border: 1px solid rgba(212, 175, 55, 0.38);
+  box-shadow: 0 8px 20px rgba(29, 75, 134, 0.12);
+}
+html[data-theme="dark"] .home-account-chip {
+  background: rgba(14, 28, 48, 0.94);
+  border-color: rgba(232, 212, 139, 0.28);
+}
+.cloud-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 2px solid rgba(212, 175, 55, 0.7);
+}
+#homeCloudEmail {
+  font-weight: 700;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.home-screen button.home-sign-out {
+  min-height: 34px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 13px;
+}
+.home-cloud-library { max-height: none; padding-bottom: 72px; }
+.home-footer {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  padding: 4px 0 8px;
+  font-size: 0.92rem;
+  font-weight: 700;
+}
+.home-footer a {
+  color: #1d4b86;
+  text-decoration: none;
+}
+html[data-theme="dark"] .home-footer a { color: #e8d48b; }
+.home-footer a:hover { text-decoration: underline; }
+.menu-cloud-group {
+  display: grid;
+  gap: 4px;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.menu-cloud-label {
+  margin: 0;
+  padding: 2px 8px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.cloud-status {
+  font-size: 12px;
+  font-weight: 700;
+  color: #e8d48b;
+  white-space: nowrap;
+}
+.cloud-status[data-state="saving"] { color: #f3e7bc; }
+.cloud-status[data-state="offline"] { color: #ffd28a; }
 .home-version {
   margin: 10px 0 0;
   font-size: 0.88rem;
@@ -291,6 +438,10 @@ html[data-theme="dark"] .project-card {
   background: #fff;
   border-radius: 12px;
   display: block;
+}
+img.project-thumb {
+  object-fit: cover;
+  background: #17324d;
 }
 .project-card h3 { margin: 0; font-size: 16px; }
 .project-card .row { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -899,6 +1050,8 @@ html[data-theme="dark"] .mouth-thumb { background: #1d2c3b; }
   .panel { padding: 6px; }
   .asset-card img { height: 50px; }
   button, .file-btn { min-height: 34px; padding: 6px 10px; }
+  html .home-screen button.google-signin-btn:not(.primary):not(.home-gear),
+  html[data-theme="dark"] .home-screen button.google-signin-btn:not(.primary):not(.home-gear) { min-height: 44px; padding: 0 16px 0 14px; }
   .home-emblem { width: 118px; height: 118px; }
   .home-screen { padding: 16px 18px 22px; }
   .home-hero { padding: 14px 16px 12px; }
@@ -911,4 +1064,7 @@ html[data-theme="dark"] .mouth-thumb { background: #1d2c3b; }
   .left-panel { border-bottom: 0; }
   .studio-body { grid-template-columns: 1fr; grid-template-rows: minmax(280px, 1fr) minmax(200px, 42%); }
   .home-actions { width: 100%; }
+  html .home-screen button.google-signin-btn:not(.primary):not(.home-gear),
+  html[data-theme="dark"] .home-screen button.google-signin-btn:not(.primary):not(.home-gear) { min-width: min(280px, 100%); }
+  #homeCloudEmail { max-width: 180px; }
 }

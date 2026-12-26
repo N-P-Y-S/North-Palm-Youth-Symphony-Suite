@@ -273,6 +273,10 @@ export function duplicateProject(project: Project, title?: string): Project {
   copy.id = uid("project");
   copy.title = title ?? `${project.title} copy`;
   copy.updatedAt = Date.now();
+  copy.driveFolderId = null;
+  copy.cloudModifiedTime = null;
+  copy.cloudUpdatedAt = null;
+  copy.cloudAssetHashes = undefined;
   return copy;
 }
 

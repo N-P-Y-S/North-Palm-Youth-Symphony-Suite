@@ -5,16 +5,18 @@ const DB_NAME = "artistry-animate";
 const PROJECTS = "projects";
 const FOLDERS = "folders";
 const META = "meta";
+const CLOUD = "cloud";
 const LEGACY_KEY = "current";
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, 2);
+    const request = indexedDB.open(DB_NAME, 3);
     request.onupgradeneeded = () => {
       const db = request.result;
       if (!db.objectStoreNames.contains(PROJECTS)) db.createObjectStore(PROJECTS);
       if (!db.objectStoreNames.contains(FOLDERS)) db.createObjectStore(FOLDERS);
       if (!db.objectStoreNames.contains(META)) db.createObjectStore(META);
+      if (!db.objectStoreNames.contains(CLOUD)) db.createObjectStore(CLOUD);
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error ?? new Error("IndexedDB failed"));
@@ -66,14 +68,39 @@ export async function migrateLegacyStore(): Promise<Project | null> {
   });
 }
 
-export async function saveProject(project: Project): Promise<void> {
-  project.updatedAt = Date.now();
+export async function saveProject(project: Project, touch = true): Promise<void> {
+  if (touch) project.updatedAt = Date.now();
   await withDb(async (db) => {
     const tx = db.transaction([PROJECTS, META], "readwrite");
     tx.objectStore(PROJECTS).put(project, project.id);
     tx.objectStore(META).put(project.id, "currentId");
     await txDone(tx);
   });
+}
+
+export async function saveCloudValue(key: string, value: unknown): Promise<void> {
+  await withDb(async (db) => {
+    const tx = db.transaction(CLOUD, "readwrite");
+    tx.objectStore(CLOUD).put(value, key);
+    await txDone(tx);
+  });
+}
+
+export async function loadCloudValue<T>(key: string): Promise<T | null> {
+  return withDb(async (db) => {
+    const tx = db.transaction(CLOUD, "readonly");
+    const value = (await requestValue(tx.objectStore(CLOUD).get(key))) as T | undefined;
+    await txDone(tx);
+    return value ?? null;
+  });
+}
+
+export async function loadCloudQueue(): Promise<string[]> {
+  return (await loadCloudValue<string[]>("queue")) ?? [];
+}
+
+export async function saveCloudQueue(ids: string[]): Promise<void> {
+  await saveCloudValue("queue", [...new Set(ids)]);
 }
 
 export async function loadProjectById(id: string): Promise<Project | null> {
