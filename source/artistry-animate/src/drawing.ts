@@ -1,4 +1,4 @@
-import type { MouthRegion, MouthShape } from "./types";
+import type { MouthRegion, MouthShape, MouthSoundTag } from "./types";
 
 export type DrawTool = "pen" | "eraser" | "lasso" | "fill";
 
@@ -150,6 +150,19 @@ export class DrawingPad {
     return canvas.toDataURL("image/png");
   }
 
+  ensureMouthRegion(): MouthRegion {
+    if (this.mouthRegion) return this.mouthRegion;
+    const w = Math.round(this.art.width * 0.28);
+    const h = Math.round(this.art.height * 0.16);
+    this.mouthRegion = {
+      x: Math.round((this.art.width - w) / 2),
+      y: Math.round(this.art.height * 0.58),
+      w,
+      h,
+    };
+    return this.mouthRegion;
+  }
+
   saveMouthShape(): boolean {
     if (!this.mouthRegion) return false;
     this.snapshot();
@@ -163,12 +176,46 @@ export class DrawingPad {
         id: `mouth_${Math.random().toString(36).slice(2, 9)}`,
         name: `Mouth ${this.mouthShapes.length + 1}`,
         src,
+        sound: "auto",
       });
       this.activeMouthIndex = this.mouthShapes.length - 1;
       this.editingMouthIndex = -1;
     }
     this.notify();
     return true;
+  }
+
+  async importMouthShapes(files: File[]): Promise<number> {
+    const images = files.filter((file) => file.type.startsWith("image/") || /\.(png|webp|svg|jpe?g|gif)$/i.test(file.name));
+    if (!images.length) return 0;
+    this.snapshot();
+    const region = this.ensureMouthRegion();
+    let added = 0;
+    for (const file of images) {
+      const src = await fitMouthImage(file, region);
+      if (!src) continue;
+      const base = file.name.replace(/\.[^.]+$/, "").trim() || `Mouth ${this.mouthShapes.length + 1}`;
+      this.mouthShapes.push({
+        id: `mouth_${Math.random().toString(36).slice(2, 9)}`,
+        name: base.slice(0, 40),
+        src,
+        sound: "auto",
+      });
+      added += 1;
+    }
+    if (added) this.activeMouthIndex = this.mouthShapes.length - 1;
+    this.editingMouthIndex = -1;
+    this.paint();
+    this.notify();
+    return added;
+  }
+
+  setMouthSound(index: number, sound: MouthSoundTag): void {
+    const shape = this.mouthShapes[index];
+    if (!shape) return;
+    this.snapshot();
+    this.mouthShapes[index] = { ...shape, sound };
+    this.notify();
   }
 
   clearMouthZone(): void {
@@ -547,4 +594,29 @@ function loadImage(src: string): Promise<HTMLImageElement> {
     img.onerror = () => reject(new Error("Could not load drawing"));
     img.src = src;
   });
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error ?? new Error("Could not read image"));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function fitMouthImage(file: File, region: MouthRegion): Promise<string> {
+  const src = await readFileAsDataUrl(file);
+  const img = await loadImage(src);
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(region.w));
+  canvas.height = Math.max(1, Math.round(region.h));
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return "";
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const scale = Math.min(canvas.width / Math.max(1, img.width), canvas.height / Math.max(1, img.height));
+  const w = img.width * scale;
+  const h = img.height * scale;
+  ctx.drawImage(img, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
+  return canvas.toDataURL("image/png");
 }

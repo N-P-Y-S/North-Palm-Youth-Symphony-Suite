@@ -230,10 +230,10 @@ function poseAsset(pose: PoseSpec, wiggle: boolean): Asset {
           region: { ...MOUTH_REGION },
           bodySrc: poseBody(pose, 0),
           shapes: [
-            { id: uid("mouth"), name: "Mouth 1 closed", src: mouthPatch("Closed") },
-            { id: uid("mouth"), name: "Mouth 2 small", src: mouthPatch("Small") },
-            { id: uid("mouth"), name: "Mouth 3 wide", src: mouthPatch("Wide") },
-            { id: uid("mouth"), name: "Mouth 4 O", src: mouthPatch("O") },
+            { id: uid("mouth"), name: "Mouth 1 closed", src: mouthPatch("Closed"), sound: "closed" },
+            { id: uid("mouth"), name: "Mouth 2 Ee", src: mouthPatch("Small"), sound: "ee" },
+            { id: uid("mouth"), name: "Mouth 3 Ah", src: mouthPatch("Wide"), sound: "ah" },
+            { id: uid("mouth"), name: "Mouth 4 O", src: mouthPatch("O"), sound: "oh" },
           ],
         }
       : undefined,

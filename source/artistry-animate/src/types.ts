@@ -49,10 +49,13 @@ export interface MouthRegion {
   h: number;
 }
 
+export type MouthSoundTag = "auto" | "closed" | "oh" | "ah" | "ee";
+
 export interface MouthShape {
   id: string;
   name: string;
   src: string;
+  sound?: MouthSoundTag;
 }
 
 export interface MouthRig {
@@ -172,4 +175,11 @@ export const MAX_TRACKS_PER_KIND = 5;
 export const SNAP_PX = 9;
 export const TRANSITION_SEC = 0.4;
 export const HISTORY_LIMIT = 32;
-export const APP_VERSION = "v3.0";
+export const APP_VERSION = "v3.1";
+export const MOUTH_SOUND_OPTIONS: { value: MouthSoundTag; label: string }[] = [
+  { value: "auto", label: "Auto" },
+  { value: "closed", label: "Closed" },
+  { value: "oh", label: "Oh (O)" },
+  { value: "ah", label: "Ah (Open)" },
+  { value: "ee", label: "Ee (Wide)" },
+];

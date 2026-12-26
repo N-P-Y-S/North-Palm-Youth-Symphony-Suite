@@ -6,15 +6,12 @@
       name="viewport"
       content="width=device-width, initial-scale=1, viewport-fit=cover"
     />
-    <meta name="theme-color" content="#17324d" />
+    <meta name="theme-color" content="#f7f4ec" />
     <meta
       name="description"
       content="Artistry Animate — a friendly storytime animation studio for stick-figure videos."
     />
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&display=swap" rel="stylesheet" />
     <title>Artistry Animate</title>
     <script>
       try {
@@ -24,33 +21,36 @@
         document.documentElement.dataset.theme = "light";
       }
     </script>
-    <script type="module" crossorigin src="./assets/index-BRJYzqwf.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-DuPc3Qrt.css">
+    <script type="module" crossorigin src="./assets/index-BXWd4XuA.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-C6ZpufD4.css">
   </head>
   <body>
     <div id="homeScreen" class="home-screen" data-testid="home-screen">
-      <div class="home-hero">
-        <img class="home-art" src="./splash-hero.svg" alt="Funny up-close portrait of the blue-shirt stick-figure hero" data-testid="home-art" />
-        <div class="home-copy">
+      <div class="home-shell">
+        <header class="home-hero">
+          <img class="home-emblem" src="./smiley-emblem.svg" alt="Cute smiling Artistry Animate emblem" data-testid="home-art" width="148" height="148" />
           <p class="home-kicker">Storytime animation studio</p>
           <h1 class="home-title" data-testid="home-title">Artistry Animate</h1>
-          <p class="home-sub">Make stick-figure cartoons with auto-keyframes, a tactile camera, talking mouths, and cartoon sound.</p>
+          <div class="home-rule" aria-hidden="true"></div>
+          <p class="home-sub">Draw characters, animate scenes, and lip-sync talking mouths.</p>
           <div class="home-actions">
-            <button type="button" id="homeNew" class="primary" data-testid="home-new">New Project</button>
+            <button type="button" id="homeNew" class="primary" data-testid="home-new">New Project 16:9</button>
+            <button type="button" id="homeNewPortrait" data-testid="home-new-portrait">New Project 9:16</button>
             <button type="button" id="homeSample" data-testid="home-sample">Try Sample Project</button>
-            <button type="button" id="homeSettings" class="icon-btn" data-testid="home-settings" aria-label="Settings">⚙️</button>
+            <button type="button" id="homeSettings" class="icon-btn home-gear" data-testid="home-settings" aria-label="Settings">⚙️</button>
           </div>
-        </div>
-      </div>
+          <p class="home-version" data-testid="home-version">v3.1</p>
+        </header>
 
-      <section class="home-library" data-testid="home-library">
-        <div class="home-library-head">
-          <h2>Saved Animations</h2>
-          <button type="button" id="homeNewFolder" data-testid="new-folder">New Folder</button>
-        </div>
-        <div id="folderTabs" class="folder-tabs" data-testid="folder-tabs"></div>
-        <div id="projectGrid" class="project-grid" data-testid="project-grid"></div>
-      </section>
+        <section class="home-library" data-testid="home-library">
+          <div class="home-library-head">
+            <h2>Folders &amp; Saved Animations</h2>
+            <button type="button" id="homeNewFolder" data-testid="new-folder">New Folder</button>
+          </div>
+          <div id="folderTabs" class="folder-tabs" data-testid="folder-tabs"></div>
+          <div id="projectGrid" class="project-grid" data-testid="project-grid"></div>
+        </section>
+      </div>
     </div>
 
     <div id="app" class="hidden">
@@ -271,9 +271,15 @@
               <h2>Mouth Rig</h2>
               <p class="hint">Circle the mouth, tap +, then add more talking shapes. Use Edit on a card to change that mouth in place.</p>
               <div class="draw-tools">
-                <button type="button" id="saveMouthShape" class="primary" data-testid="save-mouth">+</button>
+                <button type="button" id="toolMouthJump" data-testid="highlight-mouth">Highlight Mouth</button>
+                <button type="button" id="saveMouthShape" class="primary" data-testid="save-mouth">+ Save Mouth</button>
                 <button type="button" id="addMouthShape" data-testid="add-mouth">Add additional mouth shape</button>
               </div>
+              <label class="file-btn wide" data-testid="import-mouths-label">
+                Import Mouth Shapes
+                <input id="importMouthShapes" type="file" accept="image/png,image/webp,image/svg+xml,image/*" multiple hidden data-testid="import-mouths" />
+              </label>
+              <p class="hint mouth-import-tip" data-testid="mouth-import-tip">Best with transparent 400×400 px PNGs (auto-fitted to your mouth box).</p>
               <div id="mouthThumbs" class="mouth-thumbs" data-testid="mouth-thumbs"></div>
             </div>
             <button type="button" id="saveDrawing" class="primary wide" data-testid="save-pose">Save to library</button>
@@ -318,7 +324,7 @@
     <div id="settingsModal" class="modal hidden" data-testid="settings-modal">
       <div class="modal-card settings-card">
         <h1>Settings</h1>
-        <p class="version-line" data-testid="settings-version">Artistry Animate v3.0</p>
+        <p class="version-line" data-testid="settings-version">Artistry Animate v3.1</p>
         <label class="choice">
           <input id="themeToggle" type="checkbox" data-testid="theme-toggle" />
           Dark mode

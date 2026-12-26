@@ -1,5 +1,6 @@
 import { amplitudeAt } from "./audio";
 import { cameraAtClip, defaultCamera, transformAt } from "./keyframes";
+import { mouthIndexFor as pickMouthIndex } from "./lipsync";
 import type { Asset, CameraState, Clip, MouthRig, Project, Track, Transform, TransitionKind } from "./types";
 import { TRANSITION_SEC } from "./types";
 
@@ -131,11 +132,7 @@ export function talkingAmplitude(project: Project, time: number): number {
 }
 
 export function mouthIndexFor(rig: MouthRig, project: Project, time: number): number {
-  if (rig.shapes.length <= 1) return 0;
-  const amp = talkingAmplitude(project, time);
-  if (amp < project.talkSensitivity) return 0;
-  const cycle = Math.floor(time / 0.11) % (rig.shapes.length - 1);
-  return cycle + 1;
+  return pickMouthIndex(rig, project, time, getAudioBuffer);
 }
 
 function adjacentPair(track: Track, clip: Clip): { prev: Clip | null; next: Clip | null } {

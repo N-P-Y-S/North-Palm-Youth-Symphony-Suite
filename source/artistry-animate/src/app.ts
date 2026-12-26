@@ -66,6 +66,7 @@ import {
   type ShortcutMap,
   type ThemeName,
 } from "./settings";
+import { analyzeVisemeAt, resetLipSyncState } from "./lipsync";
 import { makeWiggleFrames } from "./stick";
 import type {
   Aspect,
@@ -75,6 +76,7 @@ import type {
   CustomSfx,
   Folder,
   Interp,
+  MouthSoundTag,
   Project,
   SoundtrackItem,
   Track,
@@ -89,6 +91,7 @@ import {
   HANDLE_W,
   HEADER_H,
   LABEL_W,
+  MOUTH_SOUND_OPTIONS,
   PLAYHEAD_GRAB,
   ROW_H,
   SNAP_PX,
@@ -280,6 +283,7 @@ export function startApp(): void {
     cameraMode = false;
     $("btnCameraMode").classList.remove("active");
     history.reset();
+    resetLipSyncState();
     updateUndoButtons();
     preloadProject(project, () => {
       renderAll();
@@ -1626,7 +1630,8 @@ export function startApp(): void {
     button("drawUndo").disabled = !pad.canUndo;
     button("drawRedo").disabled = !pad.canRedo;
     $("saveMouthShape").textContent =
-      pad.editingMouthIndex >= 0 ? `Update Mouth #${pad.editingMouthIndex + 1}` : "+";
+      pad.editingMouthIndex >= 0 ? `Update Mouth #${pad.editingMouthIndex + 1}` : "+ Save Mouth";
+    $("toolMouthJump").classList.toggle("active", tool === "lasso");
   }
 
   function renderMouthThumbs(): void {
@@ -1645,6 +1650,22 @@ export function startApp(): void {
       meta.className = "mouth-card-meta";
       const label = document.createElement("strong");
       label.textContent = editing ? `Editing Mouth #${index + 1}` : `Mouth #${index + 1}`;
+      const sound = document.createElement("select");
+      sound.className = "mouth-sound";
+      sound.dataset.testid = `mouth-sound-${index}`;
+      sound.title = "Sound tag for lip-sync";
+      for (const option of MOUTH_SOUND_OPTIONS) {
+        const item = document.createElement("option");
+        item.value = option.value;
+        item.textContent = option.label;
+        sound.append(item);
+      }
+      sound.value = shape.sound ?? "auto";
+      sound.addEventListener("click", (event) => event.stopPropagation());
+      sound.addEventListener("change", (event) => {
+        event.stopPropagation();
+        pad.setMouthSound(index, sound.value as MouthSoundTag);
+      });
       const actions = document.createElement("div");
       actions.className = "mouth-card-actions";
       const edit = document.createElement("button");
@@ -1667,7 +1688,7 @@ export function startApp(): void {
         pad.deleteMouthShape(index);
       });
       actions.append(edit, del);
-      meta.append(label, actions);
+      meta.append(label, sound, actions);
       thumb.append(img, meta);
       thumb.addEventListener("click", () => {
         void pad.editMouthShape(index);
@@ -1706,6 +1727,9 @@ export function startApp(): void {
     $("toolMouth").addEventListener("click", () => {
       pad.setTool("lasso");
     });
+    $("toolMouthJump").addEventListener("click", () => {
+      pad.setTool("lasso");
+    });
     $("penSizes").querySelectorAll("button").forEach((item) => {
       item.addEventListener("click", () => {
         pad.size = Number((item as HTMLButtonElement).dataset.size);
@@ -1733,6 +1757,15 @@ export function startApp(): void {
     });
     $("addMouthShape").addEventListener("click", () => {
       pad.clearMouthZone();
+    });
+    input("importMouthShapes").addEventListener("change", () => {
+      const files = Array.from(input("importMouthShapes").files ?? []);
+      input("importMouthShapes").value = "";
+      if (!files.length) return;
+      void pad.importMouthShapes(files).then((count) => {
+        if (!count) toast("Could not import those mouth images");
+        else toast(count === 1 ? "Imported 1 mouth shape" : `Imported ${count} mouth shapes`);
+      });
     });
     const saveAsset = async (overwrite: boolean) => {
       const kind = select("saveKind").value === "prop" ? "prop" : "pose";
@@ -2238,7 +2271,13 @@ export function startApp(): void {
       downloadBlob(blob, `${project.title.replace(/[^\w\-]+/g, "_") || "project"}.json`);
     });
     $("menuSettings").addEventListener("click", openSettings);
-    $("homeNew").addEventListener("click", () => $("newModal").classList.remove("hidden"));
+    const openNewProject = (aspect: Aspect) => {
+      const radio = document.querySelector(`input[name="aspect"][value="${aspect}"]`) as HTMLInputElement | null;
+      if (radio) radio.checked = true;
+      $("newModal").classList.remove("hidden");
+    };
+    $("homeNew").addEventListener("click", () => openNewProject("landscape"));
+    $("homeNewPortrait").addEventListener("click", () => openNewProject("portrait"));
     $("homeSample").addEventListener("click", () => setProject(createSampleProject()));
     $("homeSettings").addEventListener("click", openSettings);
     $("homeNewFolder").addEventListener("click", () => {
@@ -2259,6 +2298,7 @@ export function startApp(): void {
       theme = input("themeToggle").checked ? "dark" : "light";
       saveTheme(theme);
       applyTheme(theme);
+      document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "dark" ? "#081525" : "#f7f4ec");
       renderAll();
     });
     $("resetShortcuts").addEventListener("click", () => {
@@ -2388,8 +2428,12 @@ export function startApp(): void {
 
   async function boot(): Promise<void> {
     applyTheme(theme);
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "dark" ? "#081525" : "#f7f4ec");
     const version = document.querySelector("[data-testid='settings-version']");
     if (version) version.textContent = `Artistry Animate ${APP_VERSION}`;
+    const homeVersion = document.querySelector("[data-testid='home-version']");
+    if (homeVersion) homeVersion.textContent = APP_VERSION;
+    (window as unknown as { __aaLipsync?: unknown }).__aaLipsync = { analyzeVisemeAt };
     bindInspector();
     bindStage();
     bindTimeline();
