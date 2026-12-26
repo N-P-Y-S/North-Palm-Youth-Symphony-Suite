@@ -71,12 +71,6 @@
             <button type="button" id="homeSignOut" class="home-sign-out" data-testid="home-sign-out">Sign out</button>
           </div>
         </div>
-
-        <footer class="home-footer" data-testid="home-footer">
-          <a href="./privacy.html" data-testid="privacy-link">Privacy</a>
-          <span aria-hidden="true">·</span>
-          <a href="./terms.html" data-testid="terms-link">Terms</a>
-        </footer>
       </div>
     </div>
 
@@ -452,7 +446,6 @@
     <div id="settingsModal" class="modal hidden" data-testid="settings-modal">
       <div class="modal-card settings-card" id="settingsCard">
         <h1>Settings</h1>
-        <p class="version-line" data-testid="settings-version">Artistry Animate v3.4</p>
         <label class="choice">
           <input id="themeToggle" type="checkbox" data-testid="theme-toggle" />
           Dark mode
@@ -460,6 +453,12 @@
         <h2>Keyboard Shortcuts</h2>
         <p class="hint">Click a shortcut, then press the new key. Rotate and timeline-scroll modifiers can be Shift, Ctrl, or Alt.</p>
         <div id="shortcutList" class="shortcut-list" data-testid="shortcut-list"></div>
+        <section class="settings-about" data-testid="settings-about">
+          <h2>About &amp; Legal</h2>
+          <p class="version-line" data-testid="settings-version">Artistry Animate v3.4</p>
+          <a class="settings-legal-link" href="./privacy.html" data-testid="privacy-link">Privacy Policy</a>
+          <a class="settings-legal-link" href="./terms.html" data-testid="terms-link">Terms of Use</a>
+        </section>
         <div class="modal-actions">
           <button type="button" id="resetShortcuts" data-testid="reset-shortcuts">Reset to Defaults</button>
           <button type="button" id="closeSettings" class="primary">Close</button>
