@@ -18,7 +18,7 @@
     <div id="app">
       <header class="topbar">
         <div class="brand">
-          <strong>Artistry Animate</strong>
+          <strong>Artistry Animate <span class="ver">v2</span></strong>
           <span id="projectTitleLabel">Untitled Story</span>
         </div>
         <div class="top-actions">
@@ -36,92 +36,98 @@
       <main class="workspace">
         <aside class="panel left-panel">
           <div class="tabs" role="tablist">
-            <button type="button" class="tab active" data-tab="library">Library</button>
+            <button type="button" class="tab active" data-tab="library" data-testid="tab-library">Library</button>
             <button type="button" class="tab" data-tab="draw" data-testid="tab-draw">Draw</button>
-            <button type="button" class="tab" data-tab="photos">Photos</button>
-            <button type="button" class="tab" data-tab="sounds">Sounds</button>
+            <button type="button" class="tab" data-tab="photos" data-testid="tab-photos">Photos</button>
+            <button type="button" class="tab" data-tab="sounds" data-testid="tab-sounds">Sounds</button>
+            <button type="button" class="tab" data-tab="soundtrack" data-testid="tab-soundtrack">Soundtrack</button>
           </div>
 
           <section class="tab-panel active" data-panel="library">
             <p class="hint">Pick a pose or prop, then place it on the stage at the playhead.</p>
             <button type="button" id="placeAsset" class="primary" data-testid="place-asset">Place on Stage</button>
+            <button type="button" id="editAsset" data-testid="edit-asset">Edit in Drawing Studio</button>
             <h2>Stick-figure poses</h2>
             <div id="poseGrid" class="asset-grid" data-testid="pose-grid"></div>
             <h2>Mouths & props</h2>
             <div id="propGrid" class="asset-grid"></div>
             <label class="check">
               <input id="libraryWiggle" type="checkbox" />
-              Wiggle Lines on new library art
+              Wiggle Lines on library poses
             </label>
           </section>
 
           <section class="tab-panel" data-panel="draw">
-            <p class="hint">Draw a pose, expression, or prop. Save it to your library.</p>
-            <canvas id="drawCanvas" width="400" height="400" data-testid="draw-canvas"></canvas>
-            <div class="draw-tools">
-              <button type="button" id="toolPen" class="active">Pen</button>
-              <button type="button" id="toolEraser">Eraser</button>
-              <label>Size <input id="brushSize" type="range" min="2" max="36" value="8" /></label>
-            </div>
-            <div id="swatches" class="swatches"></div>
-            <div class="draw-tools">
-              <button type="button" id="drawUndo">Undo</button>
-              <button type="button" id="drawRedo">Redo</button>
-              <button type="button" id="drawClear">Clear</button>
-            </div>
-            <label class="check"><input id="onionToggle" type="checkbox" /> Onion skin (ghost of last pose)</label>
-            <label class="check"><input id="drawWiggle" type="checkbox" /> Wiggle Lines when saving</label>
-            <label>Save as
-              <select id="saveKind">
-                <option value="pose">Pose</option>
-                <option value="prop">Prop</option>
-              </select>
-            </label>
-            <input id="saveName" type="text" maxlength="40" placeholder="Name this drawing" />
-            <button type="button" id="saveDrawing" class="primary" data-testid="save-pose">Save to Library</button>
+            <p class="hint">The Drawing Studio opens large and centered so a stylus has room to work.</p>
+            <button type="button" id="openStudio" class="primary wide" data-testid="open-studio">Open Drawing Studio</button>
           </section>
 
           <section class="tab-panel" data-panel="photos">
-            <p class="hint">Drop in a PNG, JPG, or WebP for a sudden photo gag.</p>
+            <p class="hint">Drop in a PNG, JPG, or WebP. Photos move, resize, and keyframe just like characters.</p>
             <label class="file-btn wide">
               Upload photo or screenshot
               <input id="photoUpload" type="file" accept="image/png,image/jpeg,image/webp" hidden />
             </label>
+            <button type="button" id="placePhoto" class="primary" data-testid="place-photo">Place photo on Stage</button>
             <div id="photoGrid" class="asset-grid"></div>
           </section>
 
           <section class="tab-panel" data-panel="sounds">
-            <p class="hint">Preview a sound, then add it at the playhead.</p>
+            <p class="hint">Sound Effects only. Preview a cartoon SFX, then add it at the playhead.</p>
             <div id="sfxList" class="sfx-list"></div>
+            <h2>Custom sound effects</h2>
+            <div id="customSfxList" class="sfx-list" data-testid="custom-sfx-list"></div>
             <label class="file-btn wide">
-              Upload custom sound
+              Upload custom sound effect
               <input id="sfxUpload" type="file" accept="audio/*" hidden />
             </label>
+          </section>
+
+          <section class="tab-panel" data-panel="soundtrack">
+            <p class="hint">Voice recordings and music tracks live here, separate from sound effects.</p>
+            <div class="mic-row">
+              <button type="button" id="btnRecord" class="primary" data-testid="record-voice">Record Voice</button>
+              <button type="button" id="btnStopRecord" disabled data-testid="stop-record">Stop</button>
+              <span id="micStatus">Mic idle</span>
+            </div>
+            <div class="meter"><i id="micMeter"></i></div>
+            <input id="soundtrackName" type="text" maxlength="40" placeholder="Name this recording" />
+            <label class="file-btn wide">
+              Upload Audio / Soundtrack
+              <input id="soundtrackUpload" type="file" accept="audio/mpeg,audio/wav,audio/mp4,audio/x-m4a,audio/webm,audio/*" hidden />
+            </label>
+            <label>Talking-mouth sensitivity
+              <input id="talkSensitivity" type="range" min="0.01" max="0.2" step="0.005" value="0.045" />
+            </label>
+            <div id="soundtrackList" class="soundtrack-list" data-testid="soundtrack-list"></div>
           </section>
         </aside>
 
         <section class="stage-wrap">
           <div class="stage-toolbar">
-            <button type="button" id="btnPlay" class="primary" data-testid="play">Play</button>
-            <button type="button" id="btnPause" data-testid="pause">Pause</button>
-            <span id="timeLabel">0:00:00</span>
-            <span id="aspectLabel" class="pill">16:9</span>
             <button type="button" id="btnAddText" data-testid="add-text">Add Pop-In Text</button>
-            <button type="button" id="btnAddCamera">Add Camera Move</button>
+            <button type="button" id="btnCameraMode" data-testid="camera-mode">Camera Mode</button>
+            <button type="button" id="camZoomIn" data-testid="cam-zoom-in">+</button>
+            <button type="button" id="camZoomOut" data-testid="cam-zoom-out">−</button>
+            <button type="button" id="camReset" data-testid="cam-reset">Reset View</button>
+            <span id="aspectLabel" class="pill">16:9</span>
           </div>
           <div class="stage-frame" id="stageFrame">
             <canvas id="stageCanvas" data-testid="stage-canvas"></canvas>
           </div>
-          <p class="hint center">Drag to move. Use the blue corner to resize. Side handle rotates.</p>
+          <div class="transport" data-testid="transport">
+            <button type="button" id="btnJumpStart" data-testid="jump-start">Jump to Start</button>
+            <button type="button" id="btnPlayPause" class="primary play-btn" data-testid="play-pause">Play</button>
+            <span id="timeLabel" data-testid="time-label">0:00:00</span>
+          </div>
+          <p class="hint center">Select a clip, then drag to move. Corner and edge handles resize. The top handle rotates. Move the playhead and pose again to auto-keyframe.</p>
         </section>
 
         <aside class="panel right-panel">
           <h2>Selected clip</h2>
-          <p id="selectionEmpty" class="hint">Click a character, prop, or timeline block to edit it.</p>
+          <p id="selectionEmpty" class="hint">Tap a character, prop, photo, text, camera, or audio clip to edit it.</p>
           <div id="inspector" hidden>
             <label>Name <input id="clipName" type="text" /></label>
-            <label>Start (seconds) <input id="clipStart" type="number" min="0" step="0.0417" /></label>
-            <label>Length (seconds) <input id="clipDuration" type="number" min="0.0417" step="0.0417" /></label>
             <div id="textFields" hidden>
               <label>Words <input id="clipText" type="text" /></label>
               <label>Look
@@ -132,67 +138,26 @@
                 </select>
               </label>
             </div>
-            <div id="transformFields">
-              <label>Left / right <input id="clipX" type="number" step="1" /></label>
-              <label>Up / down <input id="clipY" type="number" step="1" /></label>
-              <label>Size <input id="clipScale" type="number" min="0.1" max="6" step="0.05" /></label>
-              <label>Turn <input id="clipRotation" type="number" step="1" /></label>
-            </div>
-            <div id="cameraFields" hidden>
-              <label>Start zoom <input id="camZoom" type="number" min="0.4" max="4" step="0.05" /></label>
-              <label>Start pan left/right <input id="camPanX" type="number" step="1" /></label>
-              <label>Start pan up/down <input id="camPanY" type="number" step="1" /></label>
-            </div>
-            <label class="check">
-              <input id="tweenToggle" type="checkbox" data-testid="tween-toggle" />
-              Slide / Zoom Motion
-            </label>
-            <div id="tweenFields" hidden>
-              <p class="hint">The clip starts where it is now, then slides to the End pose.</p>
-              <label>End left / right <input id="endX" type="number" step="1" /></label>
-              <label>End up / down <input id="endY" type="number" step="1" /></label>
-              <label>End size <input id="endScale" type="number" min="0.1" max="6" step="0.05" /></label>
-              <label>End turn <input id="endRotation" type="number" step="1" /></label>
-              <div id="cameraEndFields" hidden>
-                <label>End zoom <input id="camEndZoom" type="number" min="0.4" max="4" step="0.05" /></label>
-                <label>End pan left/right <input id="camEndPanX" type="number" step="1" /></label>
-                <label>End pan up/down <input id="camEndPanY" type="number" step="1" /></label>
+            <div id="keyframePanel">
+              <h2>Keyframes</h2>
+              <p class="hint">Move or resize on the stage to record a keyframe at the red playhead.</p>
+              <div class="draw-tools">
+                <button type="button" id="interpSmooth" data-testid="interp-smooth">Smooth Glide</button>
+                <button type="button" id="interpSnap" data-testid="interp-snap">Instant Snap</button>
+                <button type="button" id="deleteKeyframe" data-testid="delete-keyframe">Delete Keyframe</button>
               </div>
-              <label>Feel
-                <select id="tweenEase">
-                  <option value="smooth">Smooth</option>
-                  <option value="snappy">Snappy</option>
-                  <option value="steady">Steady</option>
-                </select>
-              </label>
-              <button type="button" id="setEndFromStage">Use current stage pose as End</button>
-            </div>
-            <div class="draw-tools">
-              <button type="button" id="dupClip">Duplicate</button>
-              <button type="button" id="delClip" class="danger">Delete</button>
+              <div id="keyframeList" class="keyframe-list" data-testid="keyframe-list"></div>
             </div>
           </div>
-
-          <h2>Voiceover</h2>
-          <p class="hint">Record your story, or upload an MP3 / WAV / M4A.</p>
-          <div class="mic-row">
-            <button type="button" id="btnRecord" data-testid="record-voice">Record</button>
-            <button type="button" id="btnStopRecord" disabled>Stop</button>
-            <span id="micStatus">Mic idle</span>
-          </div>
-          <div class="meter"><i id="micMeter"></i></div>
-          <label class="file-btn wide">
-            Upload voiceover
-            <input id="voiceUpload" type="file" accept="audio/mpeg,audio/wav,audio/mp4,audio/x-m4a,audio/*" hidden />
-          </label>
-          <canvas id="waveCanvas" width="280" height="72" data-testid="waveform"></canvas>
         </aside>
       </main>
 
       <section class="timeline-panel">
         <div class="timeline-toolbar">
           <strong>Timeline</strong>
-          <span class="hint">24 frames every second. Drag blocks to move them. Drag the edges to change length.</span>
+          <button type="button" id="btnEraseClip" class="danger" data-testid="erase-clip">Erase</button>
+          <button type="button" id="btnSplitClip" data-testid="split-clip">Split / Splice</button>
+          <button type="button" id="btnSliceClip" data-testid="slice-clip">Slice</button>
           <label>Zoom <input id="timelineZoom" type="range" min="40" max="160" value="80" /></label>
         </div>
         <div class="timeline-scroll" id="timelineScroll">
@@ -201,10 +166,71 @@
       </section>
     </div>
 
+    <div id="drawStudio" class="studio hidden" data-testid="draw-studio">
+      <div class="studio-card">
+        <header class="studio-head">
+          <h1>Drawing Studio</h1>
+          <button type="button" id="closeStudio" data-testid="close-studio">Close</button>
+        </header>
+        <div class="studio-body">
+          <canvas id="drawCanvas" width="800" height="800" data-testid="draw-canvas"></canvas>
+          <aside class="studio-tools">
+            <div class="draw-tools">
+              <button type="button" id="toolPen" class="active" data-testid="tool-pen">Pen</button>
+              <button type="button" id="toolEraser" data-testid="tool-eraser">Eraser</button>
+              <button type="button" id="toolMouth" data-testid="tool-mouth">Highlight Mouth</button>
+            </div>
+            <div id="swatches" class="swatches"></div>
+            <p class="hint">Pen thickness</p>
+            <div class="draw-tools" id="penSizes">
+              <button type="button" data-size="3">Fine</button>
+              <button type="button" data-size="8" class="active">Medium</button>
+              <button type="button" data-size="16">Thick</button>
+              <button type="button" data-size="28">Extra thick</button>
+            </div>
+            <p class="hint">Eraser thickness</p>
+            <div class="draw-tools" id="eraserSizes">
+              <button type="button" data-size="8">Fine</button>
+              <button type="button" data-size="16" class="active">Medium</button>
+              <button type="button" data-size="28">Thick</button>
+              <button type="button" data-size="44">Extra thick</button>
+            </div>
+            <div class="draw-tools">
+              <button type="button" id="drawUndo">Undo</button>
+              <button type="button" id="drawRedo">Redo</button>
+              <button type="button" id="eraseAll" data-testid="erase-all">Erase All</button>
+            </div>
+            <label class="check"><input id="onionToggle" type="checkbox" /> Onion skin</label>
+            <label class="check"><input id="drawWiggle" type="checkbox" /> Wiggle Lines</label>
+            <div class="mouth-rig" data-testid="mouth-rig">
+              <h2>Mouth Rig</h2>
+              <p class="hint">Circle the mouth, tap +, then add more talking shapes.</p>
+              <div class="draw-tools">
+                <button type="button" id="saveMouthShape" class="primary" data-testid="save-mouth">+</button>
+                <button type="button" id="addMouthShape" data-testid="add-mouth">Add additional mouth shape</button>
+              </div>
+              <div id="mouthThumbs" class="mouth-thumbs" data-testid="mouth-thumbs"></div>
+            </div>
+            <button type="button" id="saveDrawing" class="primary wide" data-testid="save-pose">Save to library</button>
+            <button type="button" id="overwriteDrawing" class="wide" data-testid="overwrite-pose">Overwrite selected library item</button>
+            <button type="button" id="loadFromLibrary" class="wide" data-testid="load-library">Load from library</button>
+            <label>Save as
+              <select id="saveKind">
+                <option value="pose">Character / Pose</option>
+                <option value="prop">Prop</option>
+              </select>
+            </label>
+            <input id="saveName" type="text" maxlength="40" placeholder="Name this drawing" />
+            <div id="studioLibrary" class="asset-grid studio-library"></div>
+          </aside>
+        </div>
+      </div>
+    </div>
+
     <div id="welcome" class="modal" data-testid="welcome">
       <div class="modal-card">
-        <h1>Welcome to Artistry Animate</h1>
-        <p>Make simple storytime cartoons with stick figures, slide-and-zoom jokes, and sound effects.</p>
+        <h1>Welcome to Artistry Animate v2</h1>
+        <p>Move characters, props, photos, and text to auto-keyframe. Frame shots with the tactile camera. Draw talking mouths that follow the soundtrack.</p>
         <div class="modal-actions">
           <button type="button" id="welcomeSample" class="primary" data-testid="welcome-sample">Try Sample Project</button>
           <button type="button" id="welcomeFresh" data-testid="welcome-fresh">Start Fresh</button>

@@ -1,7 +1,9 @@
-import { ease, lerp } from "./ids";
-import type { Asset, CameraState, Clip, Project, Track, Transform } from "./types";
+import { amplitudeAt } from "./audio";
+import { cameraAtClip, defaultCamera, transformAt } from "./keyframes";
+import type { Asset, CameraState, Clip, MouthRig, Project, Track, Transform } from "./types";
 
 const imageCache = new Map<string, HTMLImageElement>();
+const audioBuffers = new Map<string, AudioBuffer>();
 
 export function getCachedImage(src: string): HTMLImageElement | null {
   const cached = imageCache.get(src);
@@ -14,11 +16,42 @@ export function getCachedImage(src: string): HTMLImageElement | null {
   return imageCache.get(src) ?? null;
 }
 
-export function preloadProject(project: Project): void {
+export function setAudioBuffer(src: string, buffer: AudioBuffer): void {
+  audioBuffers.set(src, buffer);
+}
+
+export function getAudioBuffer(src: string): AudioBuffer | null {
+  return audioBuffers.get(src) ?? null;
+}
+
+export function preloadProject(project: Project, onReady?: () => void): void {
+  const sources: string[] = [];
   for (const asset of project.assets) {
-    getCachedImage(asset.src);
-    asset.frames?.forEach((frame) => getCachedImage(frame));
+    sources.push(asset.src);
+    asset.frames?.forEach((frame) => sources.push(frame));
+    if (asset.mouthRig) {
+      sources.push(asset.mouthRig.bodySrc);
+      asset.mouthRig.shapes.forEach((shape) => sources.push(shape.src));
+    }
   }
+  let pending = 0;
+  const done = () => {
+    pending -= 1;
+    if (pending <= 0) onReady?.();
+  };
+  for (const src of sources) {
+    const cached = imageCache.get(src);
+    if (cached?.complete && cached.naturalWidth > 0) continue;
+    pending += 1;
+    const img = cached ?? new Image();
+    if (!cached) {
+      img.src = src;
+      imageCache.set(src, img);
+    }
+    img.addEventListener("load", done, { once: true });
+    img.addEventListener("error", done, { once: true });
+  }
+  if (pending === 0) onReady?.();
 }
 
 export function projectDuration(project: Project): number {
@@ -26,32 +59,20 @@ export function projectDuration(project: Project): number {
   for (const track of project.tracks) {
     for (const clip of track.clips) end = Math.max(end, clip.start + clip.duration);
   }
+  for (const item of project.soundtrack) end = Math.max(end, item.duration);
   if (project.voiceover) end = Math.max(end, project.voiceover.duration);
   return Math.ceil(end * 24) / 24;
 }
 
 export function clipTransformAt(clip: Clip, time: number): Transform {
-  if (!clip.tween.enabled || clip.duration <= 0) return clip.transform;
-  const t = ease(clip.tween.easing, (time - clip.start) / clip.duration);
-  return {
-    x: lerp(clip.transform.x, clip.tween.end.x, t),
-    y: lerp(clip.transform.y, clip.tween.end.y, t),
-    scale: lerp(clip.transform.scale, clip.tween.end.scale, t),
-    rotation: lerp(clip.transform.rotation, clip.tween.end.rotation, t),
-  };
+  return transformAt(clip, time);
 }
 
 export function cameraAt(project: Project, time: number): CameraState {
   const track = project.tracks.find((item) => item.kind === "camera");
   const clip = track?.clips.find((item) => time >= item.start && time < item.start + item.duration);
-  if (!clip?.camera) return { zoom: 1, panX: 0, panY: 0 };
-  if (!clip.tween.enabled || !clip.cameraEnd) return clip.camera;
-  const t = ease(clip.tween.easing, (time - clip.start) / clip.duration);
-  return {
-    zoom: lerp(clip.camera.zoom, clip.cameraEnd.zoom, t),
-    panX: lerp(clip.camera.panX, clip.cameraEnd.panX, t),
-    panY: lerp(clip.camera.panY, clip.cameraEnd.panY, t),
-  };
+  if (!clip) return defaultCamera();
+  return cameraAtClip(clip, time);
 }
 
 function assetFrame(asset: Asset, time: number): string {
@@ -60,6 +81,27 @@ function assetFrame(asset: Asset, time: number): string {
     return asset.frames[index] ?? asset.src;
   }
   return asset.src;
+}
+
+export function talkingAmplitude(project: Project, time: number): number {
+  let peak = 0;
+  const voice = project.tracks.find((track) => track.kind === "voice");
+  for (const clip of voice?.clips ?? []) {
+    if (time < clip.start || time >= clip.start + clip.duration || !clip.audioSrc) continue;
+    const buffer = getAudioBuffer(clip.audioSrc);
+    if (!buffer) continue;
+    const local = (clip.audioOffset ?? 0) + (time - clip.start);
+    peak = Math.max(peak, amplitudeAt(buffer, local));
+  }
+  return peak;
+}
+
+export function mouthIndexFor(rig: MouthRig, project: Project, time: number): number {
+  if (rig.shapes.length <= 1) return 0;
+  const amp = talkingAmplitude(project, time);
+  if (amp < project.talkSensitivity) return 0;
+  const cycle = Math.floor(time / 0.11) % (rig.shapes.length - 1);
+  return cycle + 1;
 }
 
 function drawText(ctx: CanvasRenderingContext2D, clip: Clip, transform: Transform): void {
@@ -90,6 +132,32 @@ function drawText(ctx: CanvasRenderingContext2D, clip: Clip, transform: Transfor
   ctx.restore();
 }
 
+function drawMouthRig(
+  ctx: CanvasRenderingContext2D,
+  asset: Asset,
+  time: number,
+  project: Project,
+): boolean {
+  const rig = asset.mouthRig;
+  if (!rig || rig.shapes.length === 0) return false;
+  const body = getCachedImage(rig.bodySrc);
+  if (!body) return false;
+  ctx.drawImage(body, -body.width / 2, -body.height / 2);
+  const index = mouthIndexFor(rig, project, time);
+  const shape = rig.shapes[index] ?? rig.shapes[0];
+  const mouth = shape ? getCachedImage(shape.src) : null;
+  if (mouth) {
+    ctx.drawImage(
+      mouth,
+      rig.region.x - body.width / 2,
+      rig.region.y - body.height / 2,
+      rig.region.w,
+      rig.region.h,
+    );
+  }
+  return true;
+}
+
 function drawClip(
   ctx: CanvasRenderingContext2D,
   project: Project,
@@ -104,14 +172,25 @@ function drawClip(
   }
   const asset = project.assets.find((item) => item.id === clip.assetId);
   if (!asset) return;
-  const img = getCachedImage(assetFrame(asset, time));
-  if (!img) return;
   ctx.save();
   ctx.translate(transform.x, transform.y);
   ctx.rotate((transform.rotation * Math.PI) / 180);
   ctx.scale(transform.scale, transform.scale);
-  ctx.drawImage(img, -img.width / 2, -img.height / 2);
+  if (!drawMouthRig(ctx, asset, time, project)) {
+    const img = getCachedImage(assetFrame(asset, time));
+    if (img) ctx.drawImage(img, -img.width / 2, -img.height / 2);
+  }
   ctx.restore();
+}
+
+export function clipBounds(project: Project, track: Track, clip: Clip): { w: number; h: number } {
+  if (track.kind === "text") {
+    const text = clip.text ?? "Text";
+    return { w: Math.max(140, text.length * 26), h: 72 };
+  }
+  const asset = project.assets.find((item) => item.id === clip.assetId);
+  const img = asset ? getCachedImage(asset.mouthRig?.bodySrc ?? asset.src) : null;
+  return { w: img?.naturalWidth || 180, h: img?.naturalHeight || 180 };
 }
 
 export function renderProject(
@@ -119,6 +198,7 @@ export function renderProject(
   project: Project,
   time: number,
   selectedClipId?: string | null,
+  cameraMode = false,
 ): void {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
@@ -146,10 +226,28 @@ export function renderProject(
   }
   ctx.restore();
 
-  if (selectedClipId) {
+  if (cameraMode) {
+    ctx.save();
+    ctx.strokeStyle = "rgba(31,111,235,0.85)";
+    ctx.lineWidth = 6;
+    ctx.strokeRect(8, 8, project.width - 16, project.height - 16);
+    ctx.fillStyle = "rgba(31,111,235,0.9)";
+    ctx.font = "700 22px Segoe UI, sans-serif";
+    ctx.fillText("Camera Mode — drag, pinch, or scroll to frame the shot", 24, 40);
+    ctx.restore();
+  }
+
+  if (selectedClipId && !cameraMode) {
     const hit = findClip(project, selectedClipId);
-    if (hit && time >= hit.clip.start && time < hit.clip.start + hit.clip.duration && hit.track.kind !== "camera" && hit.track.kind !== "sfx" && hit.track.kind !== "voice") {
-      drawSelection(ctx, project, hit.clip, time, camera);
+    if (
+      hit &&
+      time >= hit.clip.start &&
+      time < hit.clip.start + hit.clip.duration &&
+      hit.track.kind !== "camera" &&
+      hit.track.kind !== "sfx" &&
+      hit.track.kind !== "voice"
+    ) {
+      drawSelection(ctx, project, hit.track, hit.clip, time, camera);
     }
   }
 }
@@ -157,11 +255,15 @@ export function renderProject(
 function drawSelection(
   ctx: CanvasRenderingContext2D,
   project: Project,
+  track: Track,
   clip: Clip,
   time: number,
   camera: CameraState,
 ): void {
   const transform = clipTransformAt(clip, time);
+  const bounds = clipBounds(project, track, clip);
+  const hw = (bounds.w * transform.scale) / 2;
+  const hh = (bounds.h * transform.scale) / 2;
   ctx.save();
   ctx.translate(project.width / 2 + camera.panX, project.height / 2 + camera.panY);
   ctx.scale(camera.zoom, camera.zoom);
@@ -169,14 +271,37 @@ function drawSelection(
   ctx.translate(transform.x, transform.y);
   ctx.rotate((transform.rotation * Math.PI) / 180);
   ctx.strokeStyle = "#1f6feb";
-  ctx.lineWidth = 2 / camera.zoom;
+  ctx.lineWidth = 3 / camera.zoom;
   ctx.setLineDash([8, 6]);
-  const box = 90 * transform.scale;
-  ctx.strokeRect(-box, -box * 1.3, box * 2, box * 2.6);
+  ctx.strokeRect(-hw, -hh, hw * 2, hh * 2);
   ctx.setLineDash([]);
+  const handle = 11 / camera.zoom;
+  const points = [
+    [-hw, -hh],
+    [hw, -hh],
+    [-hw, hh],
+    [hw, hh],
+    [0, -hh],
+    [0, hh],
+    [-hw, 0],
+    [hw, 0],
+  ];
+  ctx.fillStyle = "#ffffff";
+  ctx.strokeStyle = "#1f6feb";
+  ctx.lineWidth = 2 / camera.zoom;
+  for (const [x, y] of points) {
+    ctx.beginPath();
+    ctx.rect(x - handle, y - handle, handle * 2, handle * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.beginPath();
+  ctx.moveTo(0, -hh);
+  ctx.lineTo(0, -hh - 28 / camera.zoom);
+  ctx.stroke();
   ctx.fillStyle = "#1f6feb";
   ctx.beginPath();
-  ctx.arc(box, -box * 1.3, 7, 0, Math.PI * 2);
+  ctx.arc(0, -hh - 34 / camera.zoom, 12 / camera.zoom, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 }
@@ -186,6 +311,48 @@ export function findClip(project: Project, clipId: string): { track: Track; clip
     const clip = track.clips.find((item) => item.id === clipId);
     if (clip) return { track, clip };
   }
+  return null;
+}
+
+export type StageHandle = "move" | "rotate" | "nw" | "ne" | "sw" | "se" | "n" | "s" | "e" | "w";
+
+export function hitTestHandle(
+  project: Project,
+  time: number,
+  clipId: string,
+  x: number,
+  y: number,
+): StageHandle | null {
+  const hit = findClip(project, clipId);
+  if (!hit) return null;
+  const camera = cameraAt(project, time);
+  const localX = (x - project.width / 2 - camera.panX) / camera.zoom + project.width / 2;
+  const localY = (y - project.height / 2 - camera.panY) / camera.zoom + project.height / 2;
+  const transform = clipTransformAt(hit.clip, time);
+  const bounds = clipBounds(project, hit.track, hit.clip);
+  const hw = (bounds.w * transform.scale) / 2;
+  const hh = (bounds.h * transform.scale) / 2;
+  const dx = localX - transform.x;
+  const dy = localY - transform.y;
+  const rad = (-transform.rotation * Math.PI) / 180;
+  const rx = dx * Math.cos(rad) - dy * Math.sin(rad);
+  const ry = dx * Math.sin(rad) + dy * Math.cos(rad);
+  const grab = 22 / camera.zoom;
+  if (Math.hypot(rx, ry + hh + 34 / camera.zoom) < grab + 4) return "rotate";
+  const corners: [StageHandle, number, number][] = [
+    ["nw", -hw, -hh],
+    ["ne", hw, -hh],
+    ["sw", -hw, hh],
+    ["se", hw, hh],
+    ["n", 0, -hh],
+    ["s", 0, hh],
+    ["w", -hw, 0],
+    ["e", hw, 0],
+  ];
+  for (const [name, hx, hy] of corners) {
+    if (Math.hypot(rx - hx, ry - hy) <= grab) return name;
+  }
+  if (Math.abs(rx) <= hw + 8 && Math.abs(ry) <= hh + 8) return "move";
   return null;
 }
 
@@ -205,19 +372,37 @@ export function hitTest(
     for (const clip of [...track.clips].reverse()) {
       if (time < clip.start || time >= clip.start + clip.duration) continue;
       const transform = clipTransformAt(clip, time);
+      const bounds = clipBounds(project, track, clip);
       const dx = localX - transform.x;
       const dy = localY - transform.y;
-      const radius = (track.kind === "text" ? 90 : 120) * transform.scale;
-      if (dx * dx + dy * dy <= radius * radius) return { track, clip };
+      const rad = (-transform.rotation * Math.PI) / 180;
+      const rx = dx * Math.cos(rad) - dy * Math.sin(rad);
+      const ry = dx * Math.sin(rad) + dy * Math.cos(rad);
+      const hw = (bounds.w * transform.scale) / 2 + 12;
+      const hh = (bounds.h * transform.scale) / 2 + 12;
+      if (Math.abs(rx) <= hw && Math.abs(ry) <= hh) return { track, clip };
     }
   }
   return null;
 }
 
-export function canvasPoint(canvas: HTMLCanvasElement, event: PointerEvent): { x: number; y: number } {
+export function canvasPoint(canvas: HTMLCanvasElement, event: PointerEvent | WheelEvent): { x: number; y: number } {
   const rect = canvas.getBoundingClientRect();
   return {
     x: ((event.clientX - rect.left) / rect.width) * canvas.width,
     y: ((event.clientY - rect.top) / rect.height) * canvas.height,
+  };
+}
+
+export function screenToWorld(
+  project: Project,
+  time: number,
+  x: number,
+  y: number,
+): { x: number; y: number } {
+  const camera = cameraAt(project, time);
+  return {
+    x: (x - project.width / 2 - camera.panX) / camera.zoom + project.width / 2,
+    y: (y - project.height / 2 - camera.panY) / camera.zoom + project.height / 2,
   };
 }

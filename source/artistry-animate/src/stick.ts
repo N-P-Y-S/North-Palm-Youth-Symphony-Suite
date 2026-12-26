@@ -8,7 +8,7 @@ type PoseName =
   | "Arms Up / Shocked"
   | "Shrugging";
 
-type MouthName = "Closed" | "Small" | "Wide" | "O";
+type MouthName = "Closed" | "Small" | "Wide" | "O" | "none";
 
 interface PoseSpec {
   name: PoseName;
@@ -73,9 +73,10 @@ function jitter(seed: number, n: number): number {
 }
 
 function drawMouth(ctx: CanvasRenderingContext2D, mouth: MouthName, cx: number, cy: number): void {
+  if (mouth === "none") return;
   ctx.strokeStyle = "#1a1a1a";
   ctx.fillStyle = "#1a1a1a";
-  ctx.lineWidth = 3.2;
+  ctx.lineWidth = 4.2;
   ctx.lineCap = "round";
   if (mouth === "Closed") {
     ctx.beginPath();
@@ -143,7 +144,8 @@ function drawStick(
     ctx.arc(hx + 14, hy - 2, 4.2, 0, Math.PI * 2);
     ctx.fill();
   }
-  drawMouth(ctx, mouthOverride ?? pose.mouth, hx, hy);
+  const mouth = mouthOverride ?? pose.mouth;
+  if (mouth !== "none") drawMouth(ctx, mouth, hx, hy);
 
   ctx.fillStyle = "#2f6fed";
   ctx.strokeStyle = "#1a1a1a";
@@ -194,21 +196,51 @@ function canvasToPng(draw: (ctx: CanvasRenderingContext2D) => void, w: number, h
   return canvas.toDataURL("image/png");
 }
 
+const MOUTH_REGION = { x: 176, y: 96, w: 48, h: 40 };
+
+function mouthPatch(mouth: MouthName): string {
+  return canvasToPng((ctx) => {
+    ctx.clearRect(0, 0, MOUTH_REGION.w, MOUTH_REGION.h);
+    drawMouth(ctx, mouth, MOUTH_REGION.w / 2, MOUTH_REGION.h / 2 - 16);
+  }, MOUTH_REGION.w, MOUTH_REGION.h);
+}
+
+function poseBody(pose: PoseSpec, seed: number): string {
+  return canvasToPng((ctx) => drawStick(ctx, pose, seed, "none"), 400, 520);
+}
+
+function poseComposite(pose: PoseSpec, seed: number, mouth: MouthName): string {
+  return canvasToPng((ctx) => drawStick(ctx, pose, seed, mouth), 400, 520);
+}
+
 function poseAsset(pose: PoseSpec, wiggle: boolean): Asset {
-  const src = canvasToPng((ctx) => drawStick(ctx, pose, 0), 400, 520);
+  const src = poseComposite(pose, 0, pose.mouth);
   const frames = wiggle
-    ? [1, 2, 3].map((seed) => canvasToPng((ctx) => drawStick(ctx, pose, seed), 400, 520))
+    ? [1, 2, 3].map((seed) => poseComposite(pose, seed, pose.mouth))
     : undefined;
+  const talking = pose.name === "Neutral" || pose.name === "Talking";
   return {
     id: uid("pose"),
     name: pose.name,
     kind: "pose",
     src,
     frames,
+    mouthRig: talking
+      ? {
+          region: { ...MOUTH_REGION },
+          bodySrc: poseBody(pose, 0),
+          shapes: [
+            { id: uid("mouth"), name: "Mouth 1 closed", src: mouthPatch("Closed") },
+            { id: uid("mouth"), name: "Mouth 2 small", src: mouthPatch("Small") },
+            { id: uid("mouth"), name: "Mouth 3 wide", src: mouthPatch("Wide") },
+            { id: uid("mouth"), name: "Mouth 4 O", src: mouthPatch("O") },
+          ],
+        }
+      : undefined,
   };
 }
 
-function mouthAsset(name: MouthName): Asset {
+function mouthAsset(name: Exclude<MouthName, "none">): Asset {
   const src = canvasToPng((ctx) => {
     ctx.clearRect(0, 0, 160, 160);
     ctx.fillStyle = "#ffffff";
@@ -239,7 +271,7 @@ function propAsset(name: string, draw: (ctx: CanvasRenderingContext2D) => void):
 
 export function createStarterLibrary(wiggle = false): Asset[] {
   const poses = POSES.map((pose) => poseAsset(pose, wiggle));
-  const mouths = (["Closed", "Small", "Wide", "O"] as MouthName[]).map(mouthAsset);
+  const mouths = (["Closed", "Small", "Wide", "O"] as const).map(mouthAsset);
   const sweat = propAsset("Sweat Drop", (ctx) => {
     ctx.clearRect(0, 0, 180, 180);
     ctx.fillStyle = "#7ec8ff";
