@@ -1,5 +1,5 @@
 import { decodeAudio, playSfx } from "./audio";
-import { projectDuration, renderProject } from "./render";
+import { projectDuration, renderProject, setAudioBuffer } from "./render";
 import type { Project, SfxId } from "./types";
 
 function pickMime(): string {
@@ -10,6 +10,26 @@ function pickMime(): string {
     "video/mp4",
   ];
   return types.find((type) => MediaRecorder.isTypeSupported(type)) ?? "";
+}
+
+async function scheduleClipAudio(
+  audioCtx: AudioContext,
+  mix: MediaStreamAudioDestinationNode,
+  src: string,
+  when: number,
+  offset: number,
+  duration: number,
+  scheduled: AudioBufferSourceNode[],
+): Promise<void> {
+  const buffer = await decodeAudio(audioCtx, src);
+  setAudioBuffer(src, buffer);
+  const source = audioCtx.createBufferSource();
+  source.buffer = buffer;
+  source.connect(mix);
+  const startAt = audioCtx.currentTime + Math.max(0, when);
+  const delay = when < 0 ? -when : 0;
+  source.start(startAt, offset + delay, Math.max(0.02, duration - delay));
+  scheduled.push(source);
 }
 
 export async function exportProjectVideo(
@@ -24,26 +44,20 @@ export async function exportProjectVideo(
   const mix = audioCtx.createMediaStreamDestination();
   const scheduled: AudioBufferSourceNode[] = [];
 
-  if (project.voiceover) {
-    const buffer = await decodeAudio(audioCtx, project.voiceover.src);
-    const source = audioCtx.createBufferSource();
-    source.buffer = buffer;
-    source.connect(mix);
-    source.start();
-    scheduled.push(source);
-  }
-
-  for (const track of project.tracks.filter((item) => item.kind === "sfx")) {
+  for (const track of project.tracks.filter((item) => item.kind === "voice" || item.kind === "sfx")) {
     for (const clip of track.clips) {
       if (clip.sfxId && clip.sfxId !== "custom") {
         playSfx(audioCtx, clip.sfxId, audioCtx.currentTime + clip.start, mix);
       } else if (clip.audioSrc) {
-        const buffer = await decodeAudio(audioCtx, clip.audioSrc);
-        const source = audioCtx.createBufferSource();
-        source.buffer = buffer;
-        source.connect(mix);
-        source.start(audioCtx.currentTime + clip.start);
-        scheduled.push(source);
+        await scheduleClipAudio(
+          audioCtx,
+          mix,
+          clip.audioSrc,
+          clip.start,
+          clip.audioOffset ?? 0,
+          clip.duration,
+          scheduled,
+        );
       }
     }
   }

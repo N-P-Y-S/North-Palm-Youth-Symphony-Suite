@@ -1,7 +1,9 @@
+import { makeSampleTalkTrack } from "./audio";
 import { uid } from "./ids";
+import { cloneTransform, defaultCamera } from "./keyframes";
 import { createStarterLibrary, findAsset } from "./stick";
-import type { Aspect, Clip, Project, Track, Transform } from "./types";
-import { LANDSCAPE, PORTRAIT } from "./types";
+import type { Aspect, CameraKeyframe, Clip, Interp, Project, Track, Transform, TransformKeyframe } from "./types";
+import { DEFAULT_TALK_SENSITIVITY, LANDSCAPE, PORTRAIT } from "./types";
 
 export function defaultTransform(project: Pick<Project, "width" | "height">, extras: Partial<Transform> = {}): Transform {
   return {
@@ -14,6 +16,9 @@ export function defaultTransform(project: Pick<Project, "width" | "height">, ext
 
 export function makeClip(partial: Partial<Clip> & Pick<Clip, "name" | "start" | "duration">): Clip {
   const transform = partial.transform ?? { x: 640, y: 380, scale: 1, rotation: 0 };
+  const keyframes = partial.keyframes?.length
+    ? partial.keyframes
+    : [{ t: 0, transform: cloneTransform(transform), interp: "smooth" as Interp }];
   return {
     id: partial.id ?? uid("clip"),
     name: partial.name,
@@ -23,21 +28,20 @@ export function makeClip(partial: Partial<Clip> & Pick<Clip, "name" | "start" | 
     text: partial.text,
     textStyle: partial.textStyle,
     transform,
-    tween: partial.tween ?? {
-      enabled: false,
-      end: { ...transform },
-      easing: "smooth",
-    },
+    keyframes,
+    cameraKeyframes: partial.cameraKeyframes,
     sfxId: partial.sfxId,
     audioSrc: partial.audioSrc,
-    camera: partial.camera,
-    cameraEnd: partial.cameraEnd,
+    audioOffset: partial.audioOffset ?? 0,
+    audioDuration: partial.audioDuration,
+    soundtrackId: partial.soundtrackId,
+    customSfxId: partial.customSfxId,
   };
 }
 
 export function defaultTracks(): Track[] {
   return [
-    { id: uid("track"), name: "Voiceover", kind: "voice", clips: [] },
+    { id: uid("track"), name: "Soundtrack", kind: "voice", clips: [] },
     { id: uid("track"), name: "Character", kind: "character", clips: [] },
     { id: uid("track"), name: "Props & Photos", kind: "prop", clips: [] },
     { id: uid("track"), name: "Pop-In Text", kind: "text", clips: [] },
@@ -49,7 +53,7 @@ export function defaultTracks(): Track[] {
 export function createEmptyProject(title: string, aspect: Aspect): Project {
   const size = aspect === "portrait" ? PORTRAIT : LANDSCAPE;
   return {
-    version: 1,
+    version: 2,
     id: uid("project"),
     title: title.trim() || "Untitled Story",
     fps: 24,
@@ -58,138 +62,164 @@ export function createEmptyProject(title: string, aspect: Aspect): Project {
     height: size.height,
     assets: createStarterLibrary(false),
     tracks: defaultTracks(),
+    soundtrack: [],
+    customSfx: [],
+    talkSensitivity: DEFAULT_TALK_SENSITIVITY,
     voiceover: null,
     updatedAt: Date.now(),
   };
 }
 
+function keys(points: { t: number; transform: Transform; interp?: Interp }[]): TransformKeyframe[] {
+  return points.map((point) => ({
+    t: point.t,
+    transform: cloneTransform(point.transform),
+    interp: point.interp ?? "smooth",
+  }));
+}
+
+function camKeys(points: { t: number; zoom: number; panX: number; panY: number; interp?: Interp }[]): CameraKeyframe[] {
+  return points.map((point) => ({
+    t: point.t,
+    camera: { zoom: point.zoom, panX: point.panX, panY: point.panY },
+    interp: point.interp ?? "smooth",
+  }));
+}
+
 export function createSampleProject(): Project {
-  const project = createEmptyProject("Ice Cream Sandwich Sample", "landscape");
+  const project = createEmptyProject("Talking Camera Sample", "landscape");
+  const talk = makeSampleTalkTrack(10);
+  const soundtrackId = uid("snd");
+  project.soundtrack.push({
+    id: soundtrackId,
+    name: "Sample voice pattern",
+    src: talk.src,
+    duration: talk.duration,
+    kind: "voice",
+  });
+  project.voiceover = { name: "Sample voice pattern", src: talk.src, duration: talk.duration };
+
   const neutral = findAsset(project.assets, "Neutral");
-  const talking = findAsset(project.assets, "Talking");
   const shocked = findAsset(project.assets, "Arms Up / Shocked");
-  const shrug = findAsset(project.assets, "Shrugging");
   const sweat = findAsset(project.assets, "Sweat Drop");
   const sparkle = findAsset(project.assets, "Sparkle");
+  const voice = project.tracks.find((track) => track.kind === "voice")!;
   const character = project.tracks.find((track) => track.kind === "character")!;
   const props = project.tracks.find((track) => track.kind === "prop")!;
   const text = project.tracks.find((track) => track.kind === "text")!;
   const camera = project.tracks.find((track) => track.kind === "camera")!;
   const sfx = project.tracks.find((track) => track.kind === "sfx")!;
 
+  voice.clips.push(
+    makeClip({
+      name: "Sample voice pattern",
+      start: 0,
+      duration: talk.duration,
+      audioSrc: talk.src,
+      audioDuration: talk.duration,
+      soundtrackId,
+      transform: defaultTransform(project),
+    }),
+  );
+
+  const stand = defaultTransform(project, { x: 640, y: 430, scale: 1 });
   character.clips.push(
     makeClip({
-      name: "Walk in",
-      start: 0,
-      duration: 1.6,
-      assetId: talking.id,
-      transform: defaultTransform(project, { x: 220, y: 430, scale: 0.92 }),
-      tween: {
-        enabled: true,
-        easing: "smooth",
-        end: defaultTransform(project, { x: 640, y: 430, scale: 1 }),
-      },
-    }),
-    makeClip({
       name: "Talking",
-      start: 1.6,
-      duration: 1.5,
-      assetId: talking.id,
-      transform: defaultTransform(project, { x: 640, y: 430 }),
+      start: 0,
+      duration: 5.4,
+      assetId: neutral.id,
+      transform: stand,
+      keyframes: keys([
+        { t: 0, transform: defaultTransform(project, { x: 280, y: 430, scale: 0.92 }) },
+        { t: 1.4, transform: stand },
+      ]),
     }),
     makeClip({
       name: "Shocked",
-      start: 3.1,
-      duration: 1.3,
+      start: 5.4,
+      duration: 1.1,
       assetId: shocked.id,
-      transform: defaultTransform(project, { x: 640, y: 430 }),
+      transform: stand,
     }),
     makeClip({
-      name: "Shrug",
-      start: 4.4,
-      duration: 1.4,
-      assetId: shrug.id,
-      transform: defaultTransform(project, { x: 640, y: 430 }),
-    }),
-    makeClip({
-      name: "Neutral",
-      start: 5.8,
-      duration: 2.2,
+      name: "Talking again",
+      start: 6.5,
+      duration: 3.5,
       assetId: neutral.id,
-      transform: defaultTransform(project, { x: 640, y: 430 }),
+      transform: stand,
     }),
   );
 
   props.clips.push(
     makeClip({
       name: "Sweat Drop",
-      start: 3.15,
-      duration: 1.1,
+      start: 3.2,
+      duration: 2.1,
       assetId: sweat.id,
-      transform: defaultTransform(project, { x: 760, y: 210, scale: 0.7 }),
+      transform: defaultTransform(project, { x: 760, y: 250, scale: 0.55 }),
+      keyframes: keys([
+        { t: 0, transform: defaultTransform(project, { x: 760, y: 250, scale: 0.55 }) },
+        { t: 0.8, transform: defaultTransform(project, { x: 790, y: 190, scale: 0.85 }) },
+        { t: 2.1, transform: defaultTransform(project, { x: 820, y: 150, scale: 1.15 }) },
+      ]),
     }),
     makeClip({
       name: "Sparkle",
-      start: 5.9,
-      duration: 1.4,
+      start: 8.3,
+      duration: 1.5,
       assetId: sparkle.id,
-      transform: defaultTransform(project, { x: 820, y: 180, scale: 0.8 }),
-      tween: {
-        enabled: true,
-        easing: "snappy",
-        end: defaultTransform(project, { x: 860, y: 140, scale: 1.05, rotation: 18 }),
-      },
+      transform: defaultTransform(project, { x: 860, y: 170, scale: 0.8 }),
+      keyframes: keys([
+        { t: 0, transform: defaultTransform(project, { x: 820, y: 190, scale: 0.7 }) },
+        { t: 1.5, transform: defaultTransform(project, { x: 880, y: 140, scale: 1.1, rotation: 18 }) },
+      ]),
     }),
   );
 
   text.clips.push(
     makeClip({
+      name: "Hello text",
+      start: 0.3,
+      duration: 1.4,
+      text: "HI!",
+      textStyle: "speech",
+      transform: defaultTransform(project, { x: 980, y: 180, scale: 1 }),
+    }),
+    makeClip({
       name: "Wait text",
-      start: 3.1,
-      duration: 1.2,
+      start: 5.4,
+      duration: 1.1,
       text: "WAIT—",
       textStyle: "comic",
       transform: defaultTransform(project, { x: 980, y: 160, scale: 1 }),
-    }),
-    makeClip({
-      name: "Ta-da text",
-      start: 5.85,
-      duration: 1.8,
-      text: "TA-DA!",
-      textStyle: "speech",
-      transform: defaultTransform(project, { x: 980, y: 250, scale: 1 }),
     }),
   );
 
   camera.clips.push(
     makeClip({
-      name: "Punch-in",
-      start: 3.1,
-      duration: 1.3,
-      camera: { zoom: 1, panX: 0, panY: 0 },
-      cameraEnd: { zoom: 1.55, panX: 0, panY: 80 },
-      tween: {
-        enabled: true,
-        easing: "snappy",
-        end: defaultTransform(project),
-      },
+      name: "Camera demo",
+      start: 0,
+      duration: 10,
       transform: defaultTransform(project),
-    }),
-    makeClip({
-      name: "Wide again",
-      start: 4.4,
-      duration: 0.5,
-      camera: { zoom: 1, panX: 0, panY: 0 },
-      transform: defaultTransform(project),
+      cameraKeyframes: camKeys([
+        { t: 0, zoom: 1, panX: 0, panY: 0, interp: "snap" },
+        { t: 5.4, zoom: 1, panX: 0, panY: 0, interp: "snap" },
+        { t: 5.45, zoom: 2.15, panX: 0, panY: 150, interp: "snap" },
+        { t: 6.15, zoom: 2.15, panX: 0, panY: 150, interp: "snap" },
+        { t: 6.2, zoom: 1, panX: 0, panY: 0, interp: "smooth" },
+        { t: 7.1, zoom: 1, panX: 0, panY: 0, interp: "smooth" },
+        { t: 8.3, zoom: 2.05, panX: 0, panY: 145, interp: "smooth" },
+        { t: 9.6, zoom: 1, panX: 0, panY: 0, interp: "smooth" },
+      ]),
     }),
   );
 
   sfx.clips.push(
     makeClip({ name: "Whoosh", start: 0.05, duration: 0.4, sfxId: "whoosh", transform: defaultTransform(project) }),
-    makeClip({ name: "Pop", start: 1.6, duration: 0.2, sfxId: "pop", transform: defaultTransform(project) }),
-    makeClip({ name: "Sting", start: 3.1, duration: 0.7, sfxId: "sting", transform: defaultTransform(project) }),
-    makeClip({ name: "Boing", start: 4.4, duration: 0.4, sfxId: "boing", transform: defaultTransform(project) }),
-    makeClip({ name: "Sparkle", start: 5.9, duration: 0.5, sfxId: "sparkle", transform: defaultTransform(project) }),
+    makeClip({ name: "Pop", start: 1.5, duration: 0.2, sfxId: "pop", transform: defaultTransform(project) }),
+    makeClip({ name: "Sting", start: 5.4, duration: 0.7, sfxId: "sting", transform: defaultTransform(project) }),
+    makeClip({ name: "Sparkle", start: 8.3, duration: 0.5, sfxId: "sparkle", transform: defaultTransform(project) }),
   );
 
   return project;
@@ -198,3 +228,5 @@ export function createSampleProject(): Project {
 export function cloneProject(project: Project): Project {
   return structuredClone(project);
 }
+
+export { defaultCamera };

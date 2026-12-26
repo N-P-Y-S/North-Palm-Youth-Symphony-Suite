@@ -1,5 +1,3 @@
-import type { Project } from "./types";
-
 const DB_NAME = "artistry-animate";
 const STORE = "projects";
 const CURRENT_KEY = "current";
@@ -16,7 +14,7 @@ function openDb(): Promise<IDBDatabase> {
   });
 }
 
-export async function saveProject(project: Project): Promise<void> {
+export async function saveProject(project: unknown): Promise<void> {
   const db = await openDb();
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction(STORE, "readwrite");
@@ -27,12 +25,12 @@ export async function saveProject(project: Project): Promise<void> {
   db.close();
 }
 
-export async function loadProject(): Promise<Project | null> {
+export async function loadProject(): Promise<unknown | null> {
   const db = await openDb();
-  const value = await new Promise<Project | null>((resolve, reject) => {
+  const value = await new Promise<unknown | null>((resolve, reject) => {
     const tx = db.transaction(STORE, "readonly");
     const request = tx.objectStore(STORE).get(CURRENT_KEY);
-    request.onsuccess = () => resolve((request.result as Project | undefined) ?? null);
+    request.onsuccess = () => resolve(request.result ?? null);
     request.onerror = () => reject(request.error ?? new Error("Load failed"));
   });
   db.close();

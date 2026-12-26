@@ -1,0 +1,147 @@
+import { uid } from "./ids";
+import { cloneCamera, cloneTransform, defaultCamera } from "./keyframes";
+import { defaultTracks, makeClip } from "./project";
+import type {
+  Asset,
+  CameraKeyframe,
+  Clip,
+  Interp,
+  Project,
+  SoundtrackItem,
+  Track,
+  TransformKeyframe,
+  V1Clip,
+  V1Project,
+} from "./migrate-types";
+import { DEFAULT_TALK_SENSITIVITY } from "./types";
+
+function asInterp(easing: string | undefined): Interp {
+  return easing === "snappy" ? "snap" : "smooth";
+}
+
+function migrateClip(clip: V1Clip): Clip {
+  const transform = clip.transform ?? { x: 640, y: 380, scale: 1, rotation: 0 };
+  const keyframes: TransformKeyframe[] = [{ t: 0, transform: cloneTransform(transform), interp: "smooth" }];
+  if (clip.tween?.enabled) {
+    keyframes.push({
+      t: Math.max(1 / 24, clip.duration),
+      transform: cloneTransform(clip.tween.end ?? transform),
+      interp: asInterp(clip.tween.easing),
+    });
+  }
+  let cameraKeyframes: CameraKeyframe[] | undefined;
+  if (clip.camera) {
+    cameraKeyframes = [{ t: 0, camera: cloneCamera(clip.camera), interp: "smooth" }];
+    if (clip.tween?.enabled && clip.cameraEnd) {
+      cameraKeyframes.push({
+        t: Math.max(1 / 24, clip.duration),
+        camera: cloneCamera(clip.cameraEnd),
+        interp: asInterp(clip.tween.easing),
+      });
+    }
+  }
+  return {
+    id: clip.id || uid("clip"),
+    name: clip.name || "Clip",
+    start: clip.start ?? 0,
+    duration: Math.max(1 / 24, clip.duration ?? 1),
+    assetId: clip.assetId,
+    text: clip.text,
+    textStyle: clip.textStyle,
+    transform: cloneTransform(transform),
+    keyframes,
+    cameraKeyframes,
+    sfxId: clip.sfxId,
+    audioSrc: clip.audioSrc,
+    audioOffset: 0,
+  };
+}
+
+function ensureTracks(tracks: Track[] | undefined): Track[] {
+  const next = tracks?.length ? tracks : defaultTracks();
+  const kinds = new Set(next.map((track) => track.kind));
+  for (const track of defaultTracks()) {
+    if (!kinds.has(track.kind)) next.push(track);
+  }
+  const voice = next.find((track) => track.kind === "voice");
+  if (voice) voice.name = "Soundtrack";
+  return next;
+}
+
+export function migrateProject(raw: unknown): Project | null {
+  if (!raw || typeof raw !== "object") return null;
+  const data = raw as Partial<Project> & Partial<V1Project>;
+  if (!Array.isArray(data.tracks) || !Array.isArray(data.assets)) return null;
+
+  if (data.version === 2) {
+    const project = data as Project;
+    project.soundtrack = project.soundtrack ?? [];
+    project.customSfx = project.customSfx ?? [];
+    project.talkSensitivity = project.talkSensitivity ?? DEFAULT_TALK_SENSITIVITY;
+    project.voiceover = project.voiceover ?? null;
+    project.tracks = ensureTracks(project.tracks);
+    for (const track of project.tracks) {
+      for (const clip of track.clips) {
+        clip.keyframes = clip.keyframes?.length
+          ? clip.keyframes
+          : [{ t: 0, transform: cloneTransform(clip.transform), interp: "smooth" }];
+        if (track.kind === "camera" && !clip.cameraKeyframes?.length) {
+          clip.cameraKeyframes = [{ t: 0, camera: defaultCamera(), interp: "smooth" }];
+        }
+      }
+    }
+    return project;
+  }
+
+  if (data.version !== 1) return null;
+  const v1 = data as V1Project;
+  const soundtrack: SoundtrackItem[] = [];
+  const tracks = ensureTracks(
+    v1.tracks.map((track) => ({
+      id: track.id || uid("track"),
+      name: track.kind === "voice" ? "Soundtrack" : track.name,
+      kind: track.kind,
+      clips: track.clips.map(migrateClip),
+    })),
+  );
+  if (v1.voiceover?.src) {
+    const item: SoundtrackItem = {
+      id: uid("snd"),
+      name: v1.voiceover.name || "Voiceover",
+      src: v1.voiceover.src,
+      duration: v1.voiceover.duration || 1,
+      kind: "voice",
+    };
+    soundtrack.push(item);
+    const voice = tracks.find((track) => track.kind === "voice");
+    if (voice && voice.clips.length === 0) {
+      voice.clips.push(
+        makeClip({
+          name: item.name,
+          start: 0,
+          duration: item.duration,
+          audioSrc: item.src,
+          audioDuration: item.duration,
+          soundtrackId: item.id,
+          transform: { x: 0, y: 0, scale: 1, rotation: 0 },
+        }),
+      );
+    }
+  }
+  return {
+    version: 2,
+    id: v1.id || uid("project"),
+    title: v1.title || "Untitled Story",
+    fps: 24,
+    aspect: v1.aspect === "portrait" ? "portrait" : "landscape",
+    width: v1.width || 1280,
+    height: v1.height || 720,
+    assets: (v1.assets as Asset[]) ?? [],
+    tracks,
+    soundtrack,
+    customSfx: [],
+    talkSensitivity: DEFAULT_TALK_SENSITIVITY,
+    voiceover: v1.voiceover ?? null,
+    updatedAt: v1.updatedAt || Date.now(),
+  };
+}
