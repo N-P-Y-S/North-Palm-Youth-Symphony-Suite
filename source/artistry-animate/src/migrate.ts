@@ -112,7 +112,17 @@ function normalizeAssets(assets: Asset[] | undefined): Asset[] {
   });
 }
 
-function toV3(project: Omit<Project, "version" | "folderId"> & { version?: number; folderId?: string | null }): Project {
+function toV3(
+  project: Omit<Project, "version" | "folderId"> & {
+    version?: number;
+    folderId?: string | null;
+    driveFolderId?: string | null;
+    cloudModifiedTime?: string | null;
+    cloudUpdatedAt?: number | null;
+    cloudAssetHashes?: Record<string, string>;
+    deviceName?: string;
+  },
+): Project {
   const next: Project = {
     version: 3,
     id: project.id || uid("project"),
@@ -129,6 +139,11 @@ function toV3(project: Omit<Project, "version" | "folderId"> & { version?: numbe
     voiceover: project.voiceover ?? null,
     updatedAt: project.updatedAt || Date.now(),
     folderId: project.folderId ?? null,
+    driveFolderId: project.driveFolderId ?? null,
+    cloudModifiedTime: project.cloudModifiedTime ?? null,
+    cloudUpdatedAt: project.cloudUpdatedAt ?? null,
+    cloudAssetHashes: project.cloudAssetHashes,
+    deviceName: project.deviceName,
   };
   for (const track of next.tracks) {
     track.locked = Boolean(track.locked);
@@ -152,6 +167,11 @@ export function migrateProject(raw: unknown): Project | null {
       voiceover: project.voiceover ?? null,
       tracks: ensureTracks(project.tracks),
       folderId: project.folderId ?? null,
+      driveFolderId: data.driveFolderId ?? null,
+      cloudModifiedTime: data.cloudModifiedTime ?? null,
+      cloudUpdatedAt: data.cloudUpdatedAt ?? null,
+      cloudAssetHashes: data.cloudAssetHashes,
+      deviceName: data.deviceName,
     });
   }
 
