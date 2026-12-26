@@ -28,6 +28,9 @@ export class DrawingPad {
   private undoStack: StudioSnapshot[] = [];
   private redoStack: StudioSnapshot[] = [];
   private lasso: { x: number; y: number }[] = [];
+  private ghostImage: HTMLImageElement | null = null;
+  private onionImage: HTMLImageElement | null = null;
+  private activePointerId: number | null = null;
   color = "#1a1a1a";
   size = 8;
   onionSrc: string | null = null;
@@ -279,37 +282,23 @@ export class DrawingPad {
   }
 
   paint(): void {
+    const onion = this.onionOn ? this.cachedImage(this.onionSrc, "onion") : null;
+    const ghost = this.ghostMouthSrc ? this.cachedImage(this.ghostMouthSrc, "ghost") : null;
     this.view.clearRect(0, 0, this.canvas.width, this.canvas.height);
-    const finish = () => {
-      this.view.drawImage(this.art, 0, 0);
-      if (this.ghostMouthSrc && this.mouthRegion) {
-        const img = new Image();
-        img.onload = () => {
-          this.view.save();
-          this.view.globalAlpha = 0.28;
-          this.view.drawImage(img, this.mouthRegion!.x, this.mouthRegion!.y, this.mouthRegion!.w, this.mouthRegion!.h);
-          this.view.restore();
-          this.drawMouthOverlay();
-        };
-        img.src = this.ghostMouthSrc;
-        return;
-      }
-      this.drawMouthOverlay();
-    };
-    if (this.onionOn && this.onionSrc) {
-      const img = new Image();
-      img.onload = () => {
-        this.view.clearRect(0, 0, this.canvas.width, this.canvas.height);
-        this.view.save();
-        this.view.globalAlpha = 0.22;
-        this.view.drawImage(img, 0, 0, this.canvas.width, this.canvas.height);
-        this.view.restore();
-        finish();
-      };
-      img.src = this.onionSrc;
-      return;
+    if (onion) {
+      this.view.save();
+      this.view.globalAlpha = 0.22;
+      this.view.drawImage(onion, 0, 0, this.canvas.width, this.canvas.height);
+      this.view.restore();
     }
-    finish();
+    this.view.drawImage(this.art, 0, 0);
+    if (ghost && this.mouthRegion) {
+      this.view.save();
+      this.view.globalAlpha = 0.28;
+      this.view.drawImage(ghost, this.mouthRegion.x, this.mouthRegion.y, this.mouthRegion.w, this.mouthRegion.h);
+      this.view.restore();
+    }
+    this.drawMouthOverlay();
   }
 
   private capture(): StudioSnapshot {
@@ -340,6 +329,25 @@ export class DrawingPad {
 
   private notify(): void {
     this.onChange?.();
+  }
+
+  private cachedImage(src: string | null, kind: "ghost" | "onion"): HTMLImageElement | null {
+    if (!src) {
+      if (kind === "ghost") this.ghostImage = null;
+      else this.onionImage = null;
+      return null;
+    }
+    const current = kind === "ghost" ? this.ghostImage : this.onionImage;
+    if (current && current.dataset.src === src) {
+      return current.complete && current.naturalWidth > 0 ? current : null;
+    }
+    const img = new Image();
+    img.dataset.src = src;
+    img.onload = () => this.paint();
+    img.src = src;
+    if (kind === "ghost") this.ghostImage = img;
+    else this.onionImage = img;
+    return img.complete && img.naturalWidth > 0 ? img : null;
   }
 
   private drawMouthOverlay(): void {
@@ -375,7 +383,14 @@ export class DrawingPad {
     this.canvas.style.touchAction = "none";
     this.canvas.style.cursor = "crosshair";
     this.canvas.addEventListener("pointerdown", (event) => {
-      this.canvas.setPointerCapture(event.pointerId);
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+      event.preventDefault();
+      this.activePointerId = event.pointerId;
+      try {
+        this.canvas.setPointerCapture(event.pointerId);
+      } catch {
+        /* Some Android WebView builds reject capture for pen/touch. */
+      }
       const p = this.point(event);
       if (this.tool === "fill") {
         this.fillAt(p.x, p.y);
@@ -396,6 +411,8 @@ export class DrawingPad {
     });
     this.canvas.addEventListener("pointermove", (event) => {
       if (!this.drawing) return;
+      if (this.activePointerId !== null && event.pointerId !== this.activePointerId) return;
+      event.preventDefault();
       if (this.tool === "lasso") {
         this.lasso.push(this.point(event));
         this.paint();
@@ -408,7 +425,12 @@ export class DrawingPad {
         this.strokeTo(p.x, p.y);
       }
     });
-    const end = () => {
+    const end = (event: PointerEvent) => {
+      if (this.activePointerId !== null && event.pointerId !== this.activePointerId) return;
+      if (!this.drawing) {
+        this.activePointerId = null;
+        return;
+      }
       if (this.tool === "lasso" && this.lasso.length > 2) {
         const xs = this.lasso.map((p) => p.x);
         const ys = this.lasso.map((p) => p.y);
@@ -420,11 +442,13 @@ export class DrawingPad {
       }
       this.lasso = [];
       this.drawing = false;
+      this.activePointerId = null;
       this.paint();
       this.notify();
     };
     this.canvas.addEventListener("pointerup", end);
     this.canvas.addEventListener("pointercancel", end);
+    this.canvas.addEventListener("lostpointercapture", end);
   }
 
   private strokeTo(x: number, y: number): void {

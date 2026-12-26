@@ -600,6 +600,8 @@ input[type="text"], input[type="number"], select {
     linear-gradient(-45deg, #f3f3f3 25%, transparent 25%) 0 0 / 16px 16px,
     #fff;
   touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 .studio-tools { overflow: auto; padding: 10px; border-left: 1px solid var(--line); }
 .studio-tools button, .studio-tools .file-btn { min-height: 36px; padding: 6px 10px; }
