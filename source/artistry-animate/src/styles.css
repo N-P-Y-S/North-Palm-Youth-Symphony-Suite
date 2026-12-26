@@ -447,10 +447,35 @@ input[type="text"], input[type="number"], select {
 }
 .studio-tools { overflow: auto; padding: 10px; border-left: 1px solid var(--line); }
 .studio-tools button, .studio-tools .file-btn { min-height: 36px; padding: 6px 10px; }
+.studio-history button {
+  min-height: 44px;
+  min-width: 88px;
+  font-weight: 700;
+}
 .studio-tools .hint, .studio-tools h2, .studio-tools label, .studio-tools p { margin: 4px 0; }
 .studio-tools .swatches { margin: 4px 0; }
 .mouth-thumbs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-.mouth-thumbs img { width: 48px; height: 40px; object-fit: contain; background: #fff; border: 1px solid var(--line); border-radius: 8px; }
+.mouth-thumb {
+  position: relative;
+  width: 56px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  padding: 2px;
+}
+.mouth-thumb.active { outline: 2px solid var(--accent); }
+.mouth-thumb img { width: 48px; height: 40px; object-fit: contain; display: block; }
+.mouth-thumb .mouth-delete {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  min-height: 22px;
+  min-width: 22px;
+  padding: 0;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 1;
+}
 .studio-library { margin-top: 8px; }
 
 #btnCameraMode.active { background: #e8f1ff; border-color: #9ec0f5; color: #17324d; }

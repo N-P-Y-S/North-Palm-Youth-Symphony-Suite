@@ -24,8 +24,8 @@
         document.documentElement.dataset.theme = "light";
       }
     </script>
-    <script type="module" crossorigin src="./assets/index-BH190MQM.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-DLw7l-g6.css">
+    <script type="module" crossorigin src="./assets/index-B3AjAMIw.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-d_BgTfZ6.css">
   </head>
   <body>
     <div id="homeScreen" class="home-screen" data-testid="home-screen">
@@ -240,7 +240,12 @@
             <div class="draw-tools">
               <button type="button" id="toolPen" class="active" data-testid="tool-pen">Pen</button>
               <button type="button" id="toolEraser" data-testid="tool-eraser">Eraser</button>
+              <button type="button" id="toolFill" data-testid="tool-fill">Fill / Bucket</button>
               <button type="button" id="toolMouth" data-testid="tool-mouth">Highlight Mouth</button>
+            </div>
+            <div class="draw-tools studio-history">
+              <button type="button" id="drawUndo" data-testid="draw-undo" disabled>Undo</button>
+              <button type="button" id="drawRedo" data-testid="draw-redo" disabled>Redo</button>
             </div>
             <div id="swatches" class="swatches"></div>
             <p class="hint">Pen thickness</p>
@@ -258,8 +263,6 @@
               <button type="button" data-size="44">Extra thick</button>
             </div>
             <div class="draw-tools">
-              <button type="button" id="drawUndo">Undo</button>
-              <button type="button" id="drawRedo">Redo</button>
               <button type="button" id="eraseAll" data-testid="erase-all">Erase All</button>
             </div>
             <label class="check"><input id="onionToggle" type="checkbox" /> Onion skin</label>

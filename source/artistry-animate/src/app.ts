@@ -75,7 +75,6 @@ import type {
   CustomSfx,
   Folder,
   Interp,
-  MouthShape,
   Project,
   SoundtrackItem,
   Track,
@@ -135,7 +134,6 @@ export function startApp(): void {
   let cameraMode = false;
   let currentInterp: Interp = "smooth";
   let editingAssetId: string | null = null;
-  let studioMouths: MouthShape[] = [];
   let view: "home" | "editor" = "home";
   let folders: Folder[] = [];
   let activeFolderId: string | "all" = "all";
@@ -379,11 +377,9 @@ export function startApp(): void {
       if (libraryDrag.active) return;
       selectedAssetId = asset.id;
       if (forStudio) {
-        void pad.loadFromSrc(asset.src);
+        void pad.loadFromSrc(asset.src, asset.mouthRig ? { region: asset.mouthRig.region, shapes: asset.mouthRig.shapes } : null);
         editingAssetId = asset.id;
         input("saveName").value = asset.name;
-        studioMouths = asset.mouthRig?.shapes.map((shape) => ({ ...shape })) ?? [];
-        if (asset.mouthRig) pad.mouthRegion = { ...asset.mouthRig.region };
         renderMouthThumbs();
       }
       renderLibrary();
@@ -1612,25 +1608,52 @@ export function startApp(): void {
     document.querySelectorAll(".tab-panel").forEach((el) => el.classList.remove("active"));
     document.querySelector('.tab-panel[data-panel="draw"]')?.classList.add("active");
     if (asset) {
-      void pad.loadFromSrc(asset.src);
+      void pad.loadFromSrc(asset.src, asset.mouthRig ? { region: asset.mouthRig.region, shapes: asset.mouthRig.shapes } : null);
       editingAssetId = asset.id;
       input("saveName").value = asset.name;
-      studioMouths = asset.mouthRig?.shapes.map((shape) => ({ ...shape })) ?? [];
-      if (asset.mouthRig) pad.mouthRegion = { ...asset.mouthRig.region };
     }
+    syncStudioChrome();
     renderMouthThumbs();
     renderLibrary();
+  }
+
+  function syncStudioChrome(): void {
+    const tool = pad.currentTool;
+    $("toolPen").classList.toggle("active", tool === "pen");
+    $("toolEraser").classList.toggle("active", tool === "eraser");
+    $("toolFill").classList.toggle("active", tool === "fill");
+    $("toolMouth").classList.toggle("active", tool === "lasso");
+    button("drawUndo").disabled = !pad.canUndo;
+    button("drawRedo").disabled = !pad.canRedo;
   }
 
   function renderMouthThumbs(): void {
     const box = $("mouthThumbs");
     box.innerHTML = "";
-    studioMouths.forEach((shape, index) => {
+    pad.mouthShapes.forEach((shape, index) => {
+      const thumb = document.createElement("div");
+      thumb.className = `mouth-thumb${index === pad.activeMouthIndex ? " active" : ""}`;
+      thumb.dataset.testid = `mouth-thumb-${index}`;
       const img = document.createElement("img");
       img.src = shape.src;
       img.alt = shape.name;
       img.title = `Mouth ${index + 1}`;
-      box.append(img);
+      thumb.append(img);
+      thumb.addEventListener("click", () => {
+        pad.selectMouthShape(index);
+      });
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "mouth-delete";
+      del.textContent = "×";
+      del.title = "Delete mouth shape";
+      del.dataset.testid = `mouth-delete-${index}`;
+      del.addEventListener("click", (event) => {
+        event.stopPropagation();
+        pad.deleteMouthShape(index);
+      });
+      thumb.append(del);
+      box.append(thumb);
     });
   }
 
@@ -1648,23 +1671,21 @@ export function startApp(): void {
       });
       swatches.append(swatch);
     });
+    pad.onChange = () => {
+      syncStudioChrome();
+      renderMouthThumbs();
+    };
     $("toolPen").addEventListener("click", () => {
       pad.setTool("pen");
-      $("toolPen").classList.add("active");
-      $("toolEraser").classList.remove("active");
-      $("toolMouth").classList.remove("active");
     });
     $("toolEraser").addEventListener("click", () => {
       pad.setTool("eraser");
-      $("toolEraser").classList.add("active");
-      $("toolPen").classList.remove("active");
-      $("toolMouth").classList.remove("active");
+    });
+    $("toolFill").addEventListener("click", () => {
+      pad.setTool("fill");
     });
     $("toolMouth").addEventListener("click", () => {
       pad.setTool("lasso");
-      $("toolMouth").classList.add("active");
-      $("toolPen").classList.remove("active");
-      $("toolEraser").classList.remove("active");
     });
     $("penSizes").querySelectorAll("button").forEach((item) => {
       item.addEventListener("click", () => {
@@ -1680,8 +1701,6 @@ export function startApp(): void {
         $("eraserSizes").querySelectorAll("button").forEach((el) => el.classList.remove("active"));
         item.classList.add("active");
         pad.setTool("eraser");
-        $("toolEraser").classList.add("active");
-        $("toolPen").classList.remove("active");
       });
     });
     $("drawUndo").addEventListener("click", () => pad.undo());
@@ -1691,10 +1710,7 @@ export function startApp(): void {
       pad.setOnion(pad.lastSavedSrc, input("onionToggle").checked);
     });
     $("saveMouthShape").addEventListener("click", () => {
-      if (!pad.mouthRegion) return;
-      const src = pad.extractRegion(pad.mouthRegion);
-      studioMouths.push({ id: uid("mouth"), name: `Mouth ${studioMouths.length + 1}`, src });
-      renderMouthThumbs();
+      pad.saveMouthShape();
     });
     $("addMouthShape").addEventListener("click", () => {
       pad.clearMouthZone();
@@ -1704,8 +1720,8 @@ export function startApp(): void {
       const name = input("saveName").value.trim() || (kind === "pose" ? "Custom Pose" : "Custom Prop");
       const src = pad.toDataUrl();
       const mouthRig =
-        studioMouths.length > 0 && pad.mouthRegion
-          ? { region: { ...pad.mouthRegion }, bodySrc: pad.bodyWithoutMouth(), shapes: studioMouths.map((shape) => ({ ...shape })) }
+        pad.mouthShapes.length > 0 && pad.mouthRegion
+          ? { region: { ...pad.mouthRegion }, bodySrc: pad.bodyWithoutMouth(), shapes: pad.mouthShapes.map((shape) => ({ ...shape })) }
           : undefined;
       pushHistory();
       if (overwrite && editingAssetId) {
@@ -2314,6 +2330,18 @@ export function startApp(): void {
       }
       if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
       if (view !== "editor") return;
+      if (!$("drawStudio").classList.contains("hidden")) {
+        if ((event.ctrlKey || event.metaKey) && eventMatchesKey(event, shortcuts.undo) && !event.shiftKey) {
+          event.preventDefault();
+          pad.undo();
+          return;
+        }
+        if ((event.ctrlKey || event.metaKey) && (eventMatchesKey(event, shortcuts.redo) || (event.shiftKey && eventMatchesKey(event, shortcuts.undo)))) {
+          event.preventDefault();
+          pad.redo();
+          return;
+        }
+      }
       if (eventMatchesKey(event, shortcuts.playPause) && $("drawStudio").classList.contains("hidden")) {
         event.preventDefault();
         if (playing) {
