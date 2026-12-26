@@ -21,8 +21,8 @@
         document.documentElement.dataset.theme = "light";
       }
     </script>
-    <script type="module" crossorigin src="./assets/index-DyecndT1.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-53DqPGat.css">
+    <script type="module" crossorigin src="./assets/index-4Xf-uoP8.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-B_yOMV9u.css">
   </head>
   <body>
     <div id="homeScreen" class="home-screen" data-testid="home-screen">
@@ -83,7 +83,8 @@
       </header>
 
       <main class="workspace">
-        <aside class="panel left-panel">
+        <aside class="left-rail">
+        <div class="panel left-panel" id="leftPanel">
           <div class="tabs" role="tablist">
             <button type="button" class="tab active" data-tab="library" data-testid="tab-library">Library</button>
             <button type="button" class="tab" data-tab="draw" data-testid="tab-draw">Draw</button>
@@ -150,6 +151,10 @@
             </label>
             <div id="soundtrackList" class="soundtrack-list" data-testid="soundtrack-list"></div>
           </section>
+        </div>
+        <div class="panel-scroll" id="leftPanelSlider" data-testid="library-scroll-slider" aria-label="Library scroll">
+          <div class="panel-scroll-thumb" id="leftPanelThumb" data-testid="library-scroll-thumb"></div>
+        </div>
         </aside>
 
         <section class="stage-wrap">

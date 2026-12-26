@@ -188,6 +188,7 @@ export function startApp(): void {
     assetId: "" as string,
     active: false,
     pointerId: -1,
+    suppressClick: false,
   };
 
   function duration(): number {
@@ -378,7 +379,7 @@ export function startApp(): void {
     card.dataset.assetId = asset.id;
     card.innerHTML = `<img alt="" src="${asset.src}" /><span>${asset.name}</span>`;
     card.addEventListener("click", () => {
-      if (libraryDrag.active) return;
+      if (libraryDrag.active || libraryDrag.suppressClick) return;
       selectedAssetId = asset.id;
       if (forStudio) {
         void pad.loadFromSrc(asset.src, asset.mouthRig ? { region: asset.mouthRig.region, shapes: asset.mouthRig.shapes } : null);
@@ -395,27 +396,55 @@ export function startApp(): void {
   }
 
   function startLibraryDrag(event: PointerEvent, asset: Asset): void {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
     selectedAssetId = asset.id;
     libraryDrag.assetId = asset.id;
     libraryDrag.active = false;
     libraryDrag.pointerId = event.pointerId;
+    libraryDrag.suppressClick = false;
     const startX = event.clientX;
     const startY = event.clientY;
+    const isMouse = event.pointerType === "mouse";
+    let holdReady = isMouse;
+    let cancelled = false;
+    const holdTimer = isMouse
+      ? 0
+      : window.setTimeout(() => {
+          holdReady = true;
+        }, 220);
+    const beginDrag = (ev: PointerEvent) => {
+      libraryDrag.active = true;
+      libraryDrag.suppressClick = true;
+      const ghost = $("dragGhost");
+      ghost.innerHTML = `<img alt="" src="${asset.src}" />`;
+      ghost.classList.remove("hidden");
+      ghost.style.left = `${ev.clientX}px`;
+      ghost.style.top = `${ev.clientY}px`;
+    };
     const move = (ev: PointerEvent) => {
-      if (ev.pointerId !== libraryDrag.pointerId) return;
-      if (!libraryDrag.active && Math.hypot(ev.clientX - startX, ev.clientY - startY) > 8) {
-        libraryDrag.active = true;
-        const ghost = $("dragGhost");
-        ghost.innerHTML = `<img alt="" src="${asset.src}" />`;
-        ghost.classList.remove("hidden");
+      if (ev.pointerId !== libraryDrag.pointerId || cancelled) return;
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (!libraryDrag.active) {
+        if (!isMouse && Math.abs(dy) > 10 && Math.abs(dy) >= Math.abs(dx)) {
+          cancelled = true;
+          libraryDrag.suppressClick = true;
+          window.clearTimeout(holdTimer);
+          return;
+        }
+        const horizontal = dx > 12 && Math.abs(dx) > Math.abs(dy) * 1.3;
+        const movedEnough = Math.hypot(dx, dy) > 8;
+        if ((isMouse && movedEnough) || horizontal || (holdReady && movedEnough)) beginDrag(ev);
       }
       if (libraryDrag.active) {
+        ev.preventDefault();
         const ghost = $("dragGhost");
         ghost.style.left = `${ev.clientX}px`;
         ghost.style.top = `${ev.clientY}px`;
       }
     };
     const up = (ev: PointerEvent) => {
+      window.clearTimeout(holdTimer);
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", up);
@@ -430,11 +459,68 @@ export function startApp(): void {
       }
       window.setTimeout(() => {
         libraryDrag.active = false;
+        libraryDrag.suppressClick = false;
       }, 0);
     };
-    window.addEventListener("pointermove", move);
+    window.addEventListener("pointermove", move, { passive: false });
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", up);
+  }
+
+  function syncLeftPanelSlider(): void {
+    const panel = $("leftPanel");
+    const slider = $("leftPanelSlider");
+    const thumb = $("leftPanelThumb");
+    const overflow = panel.scrollHeight > panel.clientHeight + 2;
+    slider.classList.toggle("idle", !overflow);
+    const trackH = slider.clientHeight;
+    const thumbH = overflow ? Math.max(44, (panel.clientHeight / panel.scrollHeight) * trackH) : trackH;
+    const maxScroll = Math.max(0, panel.scrollHeight - panel.clientHeight);
+    const maxTop = Math.max(0, trackH - thumbH);
+    const top = maxScroll > 0 ? (panel.scrollTop / maxScroll) * maxTop : 0;
+    thumb.style.height = `${thumbH}px`;
+    thumb.style.transform = `translateY(${top}px)`;
+  }
+
+  function bindLeftPanelSlider(): void {
+    const panel = $("leftPanel");
+    const slider = $("leftPanelSlider");
+    const thumb = $("leftPanelThumb");
+    const scrollFromPointer = (clientY: number) => {
+      const rect = slider.getBoundingClientRect();
+      const thumbH = thumb.getBoundingClientRect().height;
+      const maxTop = Math.max(1, rect.height - thumbH);
+      const top = clamp(clientY - rect.top - thumbH / 2, 0, maxTop);
+      const maxScroll = Math.max(0, panel.scrollHeight - panel.clientHeight);
+      panel.scrollTop = (top / maxTop) * maxScroll;
+      syncLeftPanelSlider();
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+      event.preventDefault();
+      slider.setPointerCapture(event.pointerId);
+      scrollFromPointer(event.clientY);
+      const move = (ev: PointerEvent) => {
+        if (ev.pointerId !== event.pointerId) return;
+        ev.preventDefault();
+        scrollFromPointer(ev.clientY);
+      };
+      const up = (ev: PointerEvent) => {
+        if (ev.pointerId !== event.pointerId) return;
+        slider.removeEventListener("pointermove", move);
+        slider.removeEventListener("pointerup", up);
+        slider.removeEventListener("pointercancel", up);
+      };
+      slider.addEventListener("pointermove", move, { passive: false });
+      slider.addEventListener("pointerup", up);
+      slider.addEventListener("pointercancel", up);
+    };
+    slider.addEventListener("pointerdown", onPointerDown);
+    panel.addEventListener("scroll", () => syncLeftPanelSlider(), { passive: true });
+    const observer = new ResizeObserver(() => syncLeftPanelSlider());
+    observer.observe(panel);
+    window.addEventListener("resize", () => syncLeftPanelSlider());
+    syncLeftPanelSlider();
   }
 
   function renderSfx(): void {
@@ -836,6 +922,7 @@ export function startApp(): void {
     renderTimeline();
     renderStage();
     updateUndoButtons();
+    requestAnimationFrame(() => syncLeftPanelSlider());
   }
 
   function stopLiveAudio(): void {
@@ -2187,6 +2274,7 @@ export function startApp(): void {
         tab.classList.add("active");
         document.querySelector(`.tab-panel[data-panel="${tab.dataset.tab}"]`)?.classList.add("active");
         if (tab.dataset.tab === "draw") openStudio();
+        requestAnimationFrame(() => syncLeftPanelSlider());
       });
     });
     $("btnPlayPause").addEventListener("click", () => {
@@ -2441,6 +2529,7 @@ export function startApp(): void {
     bindSoundtrack();
     bindChrome();
     bindSplit();
+    bindLeftPanelSlider();
     await listProjectSummaries();
     showHome();
   }
