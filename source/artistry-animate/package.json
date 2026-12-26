@@ -1,0 +1,16 @@
+{
+  "name": "artistry-animate",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 5175",
+    "build": "tsc --noEmit && vite build",
+    "build:publish": "npm run build && node scripts/publish.mjs",
+    "preview": "vite preview --host 0.0.0.0 --port 4175"
+  },
+  "devDependencies": {
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5"
+  }
+}

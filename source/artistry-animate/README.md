@@ -1,0 +1,23 @@
+# Artistry Animate
+
+Beginner-friendly storytime animation studio. Make stick-figure cartoons with poses, slide-and-zoom motion, voiceover, and cartoon sound effects.
+
+This app is **not** listed on NPYS Suite Home. Open it from its own folder URL.
+
+## Run locally
+
+```bash
+npm install
+npm run dev
+```
+
+## Build and publish into this repository
+
+```bash
+npm install
+npm run build:publish
+```
+
+That writes the production files to `artistry-animate/` at the repository root. The build uses relative asset paths (`base: "./"`), so it works on GitHub Pages at:
+
+`https://n-p-y-s.github.io/North-Palm-Youth-Symphony-Suite/artistry-animate/`

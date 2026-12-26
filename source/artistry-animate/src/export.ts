@@ -1,0 +1,106 @@
+import { decodeAudio, playSfx } from "./audio";
+import { projectDuration, renderProject } from "./render";
+import type { Project, SfxId } from "./types";
+
+function pickMime(): string {
+  const types = [
+    "video/webm;codecs=vp9,opus",
+    "video/webm;codecs=vp8,opus",
+    "video/webm",
+    "video/mp4",
+  ];
+  return types.find((type) => MediaRecorder.isTypeSupported(type)) ?? "";
+}
+
+export async function exportProjectVideo(
+  project: Project,
+  onProgress: (value: number, label: string) => void,
+): Promise<{ blob: Blob; filename: string }> {
+  const duration = projectDuration(project);
+  const canvas = document.createElement("canvas");
+  canvas.width = project.width;
+  canvas.height = project.height;
+  const audioCtx = new AudioContext();
+  const mix = audioCtx.createMediaStreamDestination();
+  const scheduled: AudioBufferSourceNode[] = [];
+
+  if (project.voiceover) {
+    const buffer = await decodeAudio(audioCtx, project.voiceover.src);
+    const source = audioCtx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(mix);
+    source.start();
+    scheduled.push(source);
+  }
+
+  for (const track of project.tracks.filter((item) => item.kind === "sfx")) {
+    for (const clip of track.clips) {
+      if (clip.sfxId && clip.sfxId !== "custom") {
+        playSfx(audioCtx, clip.sfxId, audioCtx.currentTime + clip.start, mix);
+      } else if (clip.audioSrc) {
+        const buffer = await decodeAudio(audioCtx, clip.audioSrc);
+        const source = audioCtx.createBufferSource();
+        source.buffer = buffer;
+        source.connect(mix);
+        source.start(audioCtx.currentTime + clip.start);
+        scheduled.push(source);
+      }
+    }
+  }
+
+  const canvasStream = canvas.captureStream(project.fps);
+  const mixed = new MediaStream([
+    ...canvasStream.getVideoTracks(),
+    ...mix.stream.getAudioTracks(),
+  ]);
+  const mimeType = pickMime();
+  const recorder = new MediaRecorder(mixed, mimeType ? { mimeType } : undefined);
+  const chunks: BlobPart[] = [];
+  recorder.ondataavailable = (event) => {
+    if (event.data.size > 0) chunks.push(event.data);
+  };
+
+  const done = new Promise<Blob>((resolve, reject) => {
+    recorder.onstop = () => {
+      const type = recorder.mimeType || "video/webm";
+      resolve(new Blob(chunks, { type }));
+    };
+    recorder.onerror = () => reject(new Error("Video export failed"));
+  });
+
+  renderProject(canvas, project, 0);
+  recorder.start(100);
+  const started = performance.now();
+  await new Promise<void>((resolve) => {
+    const tick = () => {
+      const elapsed = (performance.now() - started) / 1000;
+      const time = Math.min(duration, elapsed);
+      renderProject(canvas, project, time);
+      onProgress(time / duration, `Rendering ${Math.round((time / duration) * 100)}%`);
+      if (elapsed >= duration + 0.15) {
+        resolve();
+        return;
+      }
+      requestAnimationFrame(tick);
+    };
+    tick();
+  });
+  recorder.stop();
+  scheduled.forEach((node) => {
+    try {
+      node.stop();
+    } catch {
+      /* already stopped */
+    }
+  });
+  const blob = await done;
+  await audioCtx.close();
+  const ext = blob.type.includes("mp4") ? "mp4" : "webm";
+  const safe = project.title.replace(/[^\w\-]+/g, "_") || "artistry-animate";
+  return { blob, filename: `${safe}.${ext}` };
+}
+
+export function sfxLabel(id: SfxId | undefined): string {
+  if (!id || id === "custom") return "Custom sound";
+  return id;
+}

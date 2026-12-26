@@ -8,7 +8,7 @@ const appRoot = resolve(here, "..");
 const dist = join(appRoot, "dist");
 const repoRoot = resolve(appRoot, "../..");
 
-const PROTECTED = new Set(["donation-tracker", "source", ".git", ".nojekyll", "README.md"]);
+const PROTECTED = new Set(["donation-tracker", "artistry-animate", "source", ".git", ".nojekyll", "README.md"]);
 
 const ROOT_ARTIFACTS = [
   "index.html",
@@ -58,12 +58,14 @@ if (!existsSync(dist)) {
 }
 
 const trackerDir = join(repoRoot, "donation-tracker");
+const animateDir = join(repoRoot, "artistry-animate");
 const sourceDir = join(repoRoot, "source");
 if (!existsSync(trackerDir) || !existsSync(sourceDir)) {
   throw new Error("Refusing to publish: donation-tracker/ or source/ is missing.");
 }
 
 const trackerHashBefore = hashTree(trackerDir);
+const animateHashBefore = existsSync(animateDir) ? hashTree(animateDir) : null;
 
 for (const name of ROOT_ARTIFACTS) {
   const target = join(repoRoot, name);
@@ -88,9 +90,17 @@ if (trackerHashBefore !== trackerHashAfter) {
   throw new Error("donation-tracker/ changed during publish. Aborting.");
 }
 
+if (animateHashBefore !== null) {
+  const animateHashAfter = hashTree(animateDir);
+  if (animateHashBefore !== animateHashAfter) {
+    throw new Error("artistry-animate/ changed during publish. Aborting.");
+  }
+}
+
 if (!existsSync(join(repoRoot, ".nojekyll")) || !existsSync(join(repoRoot, "README.md"))) {
   throw new Error("Protected root files are missing after publish.");
 }
 
 console.log("Published NPYS Suite Home to the repository root.");
 console.log("donation-tracker/ left unchanged.");
+console.log("artistry-animate/ left unchanged.");
