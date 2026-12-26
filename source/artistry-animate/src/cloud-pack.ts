@@ -114,14 +114,25 @@ function collectSlots(project: Project): MediaSlot[] {
   }
   for (const track of project.tracks) {
     for (const clip of track.clips) {
-      if (!clip.audioSrc) continue;
-      slots.push({
-        key: `clip-audio-${clip.id}`,
-        kind: "audio",
-        get: () => clip.audioSrc,
-        set: (value) => {
-          clip.audioSrc = value;
-        },
+      if (clip.audioSrc) {
+        slots.push({
+          key: `clip-audio-${clip.id}`,
+          kind: "audio",
+          get: () => clip.audioSrc,
+          set: (value) => {
+            clip.audioSrc = value;
+          },
+        });
+      }
+      clip.run?.poses.forEach((_, index) => {
+        slots.push({
+          key: `run-${clip.id}-pose-${index}`,
+          kind: "image",
+          get: () => clip.run?.poses[index]?.src,
+          set: (value) => {
+            if (clip.run?.poses[index]) clip.run.poses[index]!.src = value;
+          },
+        });
       });
     }
   }

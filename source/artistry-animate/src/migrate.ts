@@ -1,6 +1,7 @@
 import { uid } from "./ids";
 import { cloneTransform, defaultCamera, normalizeCamera } from "./keyframes";
 import { defaultTracks, makeClip } from "./project";
+import { normalizeRunCycle } from "./run";
 import type {
   Asset,
   CameraKeyframe,
@@ -73,6 +74,7 @@ function ensureTracks(tracks: Track[] | undefined): Track[] {
 
 function normalizeClip(track: Track, clip: Clip): void {
   clip.transitionOut = clip.transitionOut ?? "cut";
+  clip.run = normalizeRunCycle(clip.run);
   clip.keyframes = clip.keyframes?.length
     ? clip.keyframes
     : [{ t: 0, transform: cloneTransform(clip.transform), interp: "smooth" }];

@@ -25,6 +25,14 @@ import {
   upsertCameraKeyframe,
   upsertTransformKeyframe,
 } from "./keyframes";
+import {
+  applyRunDrag,
+  clipPoseTransform,
+  defaultRunCycle,
+  runTransformAt,
+  splitRunCycle,
+  syncTouchingStarts,
+} from "./run";
 import { migrateProject } from "./migrate";
 import {
   canAddTrack,
@@ -70,7 +78,7 @@ import {
 } from "./settings";
 import { analyzeVisemeAt, mouthIndexFor, resetLipSyncState } from "./lipsync";
 import { attachScrollSlider, syncAllScrollSliders } from "./scroll-slider";
-import { makeWiggleFrames } from "./stick";
+import { createStickRunPoseSrc, makeWiggleFrames } from "./stick";
 import { clampWiggleStrength, DEFAULT_WIGGLE_STRENGTH } from "./wiggle";
 import type {
   Aspect,
@@ -83,6 +91,7 @@ import type {
   MouthRig,
   MouthSoundTag,
   Project,
+  RunSpeed,
   SoundtrackItem,
   Track,
   TrackKind,
@@ -99,6 +108,8 @@ import {
   MOUTH_SOUND_OPTIONS,
   PLAYHEAD_GRAB,
   ROW_H,
+  RUN_POSE_MAX,
+  RUN_POSE_MIN,
   SNAP_PX,
 } from "./types";
 
@@ -160,6 +171,7 @@ export function startApp(): void {
   let recorder: MediaRecorder | null = null;
   let recordedChunks: Blob[] = [];
   let previewAudio: HTMLAudioElement | null = null;
+  let runPoseEdit: { clipId: string; poseIndex: number } | null = null;
 
   const stageDrag = {
     mode: "" as "" | "move" | "rotate" | "nw" | "ne" | "sw" | "se" | "n" | "s" | "e" | "w" | "camera" | "mod-rotate",
@@ -310,6 +322,134 @@ export function startApp(): void {
 
   function currentSelection(): { track: Track; clip: Clip } | null {
     return selectedClipId ? findClip(project, selectedClipId) : null;
+  }
+
+  function itemTransform(clip: Clip, at = time): Transform {
+    if (clip.run?.enabled) return runTransformAt(clip, at, false);
+    return clipPoseTransform(clip, at);
+  }
+
+  function recordItemTransform(clip: Clip, next: Transform): void {
+    if (clip.run?.enabled) {
+      applyRunDrag(clip, time, next);
+      const hit = findClip(project, clip.id);
+      if (hit) syncTouchingStarts(hit.track);
+      return;
+    }
+    upsertTransformKeyframe(clip, time, next, currentInterp);
+  }
+
+  function stickRunPoses(kind: "ics" | "cycle" = "ics") {
+    return createStickRunPoseSrc(kind).map((src) => ({ id: uid("run"), src }));
+  }
+
+  function ensureRun(clip: Clip) {
+    if (!clip.run) clip.run = defaultRunCycle();
+    if (clip.run.poses.length < RUN_POSE_MIN) clip.run.poses = stickRunPoses();
+    if (!clip.run.endTransform) clip.run.endTransform = { ...itemTransform(clip, clip.start) };
+    return clip.run;
+  }
+
+  function renderRunPanel(hit: { track: Track; clip: Clip }): void {
+    const panel = $("runPanel");
+    const card = $("runCard");
+    const isCharacter = hit.track.kind === "character";
+    panel.hidden = !isCharacter;
+    if (!isCharacter) return;
+    const on = Boolean(hit.clip.run?.enabled);
+    const sw = $("runSwitch");
+    sw.classList.toggle("on", on);
+    sw.setAttribute("aria-checked", on ? "true" : "false");
+    card.hidden = !on;
+    if (!on) return;
+    const run = hit.clip.run!;
+    $("runPoseStrip").innerHTML = "";
+    run.poses.forEach((pose, index) => {
+      const thumb = document.createElement("button");
+      thumb.type = "button";
+      thumb.className = "run-pose-thumb";
+      thumb.dataset.testid = `run-pose-${index}`;
+      thumb.title = `Run pose ${index + 1}`;
+      const img = document.createElement("img");
+      img.src = pose.src;
+      img.alt = `Run pose ${index + 1}`;
+      thumb.append(img);
+      thumb.addEventListener("click", () => openRunPoseStudio(hit.clip.id, index));
+      if (run.poses.length > RUN_POSE_MIN) {
+        const del = document.createElement("span");
+        del.className = "run-pose-delete";
+        del.textContent = "×";
+        del.dataset.testid = `run-pose-delete-${index}`;
+        del.addEventListener("click", (event) => {
+          event.stopPropagation();
+          pushHistory();
+          hit.clip.run!.poses.splice(index, 1);
+          markDirty();
+          renderAll();
+        });
+        thumb.append(del);
+      }
+      $("runPoseStrip").append(thumb);
+    });
+    const add = document.createElement("button");
+    add.type = "button";
+    add.className = "run-pose-add";
+    add.dataset.testid = "run-pose-add";
+    add.textContent = "+";
+    add.title = "Draw a new run pose";
+    add.addEventListener("click", () => {
+      if (run.poses.length >= RUN_POSE_MAX) {
+        toast("A run can use up to 6 poses");
+        return;
+      }
+      openRunPoseStudio(hit.clip.id, -1);
+    });
+    $("runPoseStrip").append(add);
+    $("runCard").querySelectorAll("[data-run-speed]").forEach((el) => {
+      el.classList.toggle("active", (el as HTMLElement).dataset.runSpeed === run.speed);
+    });
+    input("runBounce").checked = Boolean(run.bounce);
+  }
+
+  function openRunPoseStudio(clipId: string, poseIndex: number): void {
+    const hit = findClip(project, clipId);
+    if (!hit?.clip.assetId) return;
+    const asset = project.assets.find((item) => item.id === hit.clip.assetId);
+    if (!asset) return;
+    const run = ensureRun(hit.clip);
+    runPoseEdit = { clipId, poseIndex };
+    const onionSrc =
+      poseIndex >= 0
+        ? run.poses[Math.max(0, poseIndex - 1)]?.src ?? asset.src
+        : run.poses[run.poses.length - 1]?.src ?? asset.src;
+    const loadSrc = poseIndex >= 0 ? run.poses[poseIndex]?.src ?? onionSrc : onionSrc;
+    $("drawStudio").classList.remove("hidden");
+    $("runPoseBanner").classList.remove("hidden");
+    $("runPoseBanner").textContent =
+      poseIndex >= 0 ? `Redraw run pose ${poseIndex + 1}` : `Draw run pose ${run.poses.length + 1} of up to ${RUN_POSE_MAX}`;
+    $("saveRunPose").classList.remove("hidden");
+    void pad.loadFromSrc(loadSrc, asset.mouthRig ? { region: asset.mouthRig.region, shapes: asset.mouthRig.shapes } : null).then(() => {
+      pad.lastSavedSrc = pad.toDataUrl();
+      pad.setOnion(onionSrc, true);
+      input("onionToggle").checked = true;
+      pad.refreshView();
+    });
+    editingAssetId = null;
+    syncStudioChrome();
+  }
+
+  function closeRunPoseStudio(): void {
+    runPoseEdit = null;
+    pad.setOnion(null, false);
+    input("onionToggle").checked = false;
+    $("runPoseBanner").classList.add("hidden");
+    $("saveRunPose").classList.add("hidden");
+    $("drawStudio").classList.add("hidden");
+    document.querySelectorAll(".tab").forEach((el) => el.classList.remove("active"));
+    document.querySelector('.tab[data-tab="library"]')?.classList.add("active");
+    document.querySelectorAll(".tab-panel").forEach((el) => el.classList.remove("active"));
+    document.querySelector('.tab-panel[data-panel="library"]')?.classList.add("active");
+    renderAll();
   }
 
   function targetTrack(kind: TrackKind): Track {
@@ -665,6 +805,8 @@ export function startApp(): void {
     }
     $("interpSmooth").classList.toggle("active", currentInterp === "smooth");
     $("interpSnap").classList.toggle("active", currentInterp === "snap");
+    renderRunPanel(hit);
+    $("keyframePanel").hidden = hit.track.kind === "character" && Boolean(hit.clip.run?.enabled);
     const list = $("keyframeList");
     list.innerHTML = "";
     for (const key of clipKeys(hit.track, hit.clip)) {
@@ -802,7 +944,8 @@ export function startApp(): void {
           }
         }
         ctx.fillStyle = "#fff";
-        ctx.fillText(clip.name, x + 10, y + 24, w - 18);
+        const runTag = clip.run?.enabled ? " ▶" : "";
+        ctx.fillText(`${clip.name}${runTag}`, x + 10, y + 24, w - 18);
         for (const key of clipKeys(track, clip)) {
           const kx = x + key.t * pxPerSec;
           ctx.fillStyle = "#ffe08a";
@@ -869,9 +1012,21 @@ export function startApp(): void {
     stage.style.height = `${Math.max(40, Math.floor(project.height * scale))}px`;
   }
 
+  function stageTime(): number {
+    const hit = currentSelection();
+    if (
+      hit?.clip.run?.enabled &&
+      time >= hit.clip.start + hit.clip.duration - 1 / 48 &&
+      time <= hit.clip.start + hit.clip.duration + 1 / 24
+    ) {
+      return hit.clip.start + hit.clip.duration - 1 / 240;
+    }
+    return time;
+  }
+
   function renderStage(): void {
     fitStage();
-    renderProject(stage, project, time, selectedClipId, cameraMode);
+    renderProject(stage, project, stageTime(), selectedClipId, cameraMode);
     $("timeLabel").textContent = formatTime(time);
     $("btnPlayPause").textContent = playing ? "Pause" : "Play";
   }
@@ -1103,14 +1258,18 @@ export function startApp(): void {
       clip.cameraKeyframes = parts.left;
       right.cameraKeyframes = parts.right;
     } else if (hit.track.kind === "character" || hit.track.kind === "prop" || hit.track.kind === "text") {
+      const runParts = splitRunCycle(clip, local);
       const parts = splitTransformKeys(clip, local);
       clip.keyframes = parts.left;
       right.keyframes = parts.right;
+      if (runParts.left) clip.run = runParts.left;
+      if (runParts.right) right.run = runParts.right;
       clip.transform = cloneTransform(transformAt(clip, clip.start));
       right.transform = cloneTransform(transformAt(right, right.start));
     }
     clip.duration = local;
     hit.track.clips.push(right);
+    syncTouchingStarts(hit.track);
     selectedClipId = right.id;
     markDirty();
     renderAll();
@@ -1132,9 +1291,9 @@ export function startApp(): void {
     const hit = currentSelection();
     if (!hit) return;
     pushHistory();
-    const next = cloneTransform(transformAt(hit.clip, time));
+    const next = cloneTransform(itemTransform(hit.clip, time));
     next.rotation = 0;
-    upsertTransformKeyframe(hit.clip, time, next, currentInterp);
+    recordItemTransform(hit.clip, next);
     markDirty();
     renderAll();
   }
@@ -1143,9 +1302,9 @@ export function startApp(): void {
     const hit = currentSelection();
     if (!hit) return;
     pushHistory();
-    const next = cloneTransform(transformAt(hit.clip, time));
+    const next = cloneTransform(itemTransform(hit.clip, time));
     next.scale = 1;
-    upsertTransformKeyframe(hit.clip, time, next, currentInterp);
+    recordItemTransform(hit.clip, next);
     markDirty();
     renderAll();
   }
@@ -1187,6 +1346,48 @@ export function startApp(): void {
     $("resetItemRotation").addEventListener("click", resetItemRotation);
     $("resetItemSize").addEventListener("click", resetItemSize);
     $("resetCamLevel").addEventListener("click", resetCameraLevel);
+    $("runSwitch").addEventListener("click", () => {
+      const hit = currentSelection();
+      if (!hit || hit.track.kind !== "character") return;
+      pushHistory();
+      const run = ensureRun(hit.clip);
+      run.enabled = !run.enabled;
+      if (run.enabled) {
+        run.endTransform = run.endTransform ?? { ...itemTransform(hit.clip, hit.clip.start) };
+        if (run.poses.length < RUN_POSE_MIN) run.poses = stickRunPoses();
+      }
+      markDirty();
+      renderAll();
+    });
+    $("runCard").querySelectorAll("[data-run-speed]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const hit = currentSelection();
+        if (!hit?.clip.run) return;
+        pushHistory();
+        hit.clip.run.speed = ((el as HTMLElement).dataset.runSpeed as RunSpeed) || "fast";
+        markDirty();
+        renderAll();
+      });
+    });
+    input("runBounce").addEventListener("change", () => {
+      const hit = currentSelection();
+      if (!hit?.clip.run) return;
+      pushHistory();
+      hit.clip.run.bounce = input("runBounce").checked;
+      markDirty();
+      renderAll();
+    });
+    $("runUseStick").addEventListener("click", () => {
+      const hit = currentSelection();
+      if (!hit || hit.track.kind !== "character") return;
+      pushHistory();
+      const run = ensureRun(hit.clip);
+      run.poses = stickRunPoses("cycle");
+      run.enabled = true;
+      markDirty();
+      preloadProject(project, () => renderStage());
+      renderAll();
+    });
   }
 
   function applyInterpToNearbyKey(): void {
@@ -1221,7 +1422,7 @@ export function startApp(): void {
     } else {
       const hit = currentSelection();
       if (!hit) return;
-      const transform = transformAt(hit.clip, time);
+      const transform = itemTransform(hit.clip, time);
       pinchScale = transform.scale;
       pinchRotation = transform.rotation;
       stageDrag.orig = { ...transform };
@@ -1243,6 +1444,7 @@ export function startApp(): void {
         return;
       }
       const point = canvasPoint(stage, event);
+      const at = stageTime();
       if (cameraMode) {
         stageDrag.mode = modifierHeld(event, shortcuts.rotateModifier) ? "mod-rotate" : "camera";
         stageDrag.startX = event.clientX;
@@ -1255,7 +1457,7 @@ export function startApp(): void {
         const hit = currentSelection();
         if (hit && (hit.track.kind === "character" || hit.track.kind === "prop" || hit.track.kind === "text")) {
           stageDrag.mode = "mod-rotate";
-          stageDrag.orig = { ...transformAt(hit.clip, time) };
+          stageDrag.orig = { ...itemTransform(hit.clip, stageTime()) };
           stageDrag.startX = event.clientX;
           stageDrag.startY = event.clientY;
           stageDrag.moved = false;
@@ -1263,19 +1465,19 @@ export function startApp(): void {
         }
       }
       if (selectedClipId) {
-        const handle = hitTestHandle(project, time, selectedClipId, point.x, point.y);
+        const handle = hitTestHandle(project, at, selectedClipId, point.x, point.y);
         if (handle) {
           const hit = currentSelection();
           if (!hit) return;
           stageDrag.mode = handle;
-          stageDrag.orig = { ...transformAt(hit.clip, time) };
+          stageDrag.orig = { ...itemTransform(hit.clip, at) };
           stageDrag.startX = point.x;
           stageDrag.startY = point.y;
           stageDrag.moved = false;
           return;
         }
       }
-      const hit = hitTest(project, time, point.x, point.y);
+      const hit = hitTest(project, at, point.x, point.y, selectedClipId);
       if (!hit) {
         selectedClipId = null;
         renderAll();
@@ -1284,7 +1486,7 @@ export function startApp(): void {
       selectedClipId = hit.clip.id;
       selectedTrackId = hit.track.id;
       stageDrag.mode = "move";
-      stageDrag.orig = { ...transformAt(hit.clip, time) };
+      stageDrag.orig = { ...itemTransform(hit.clip, at) };
       stageDrag.startX = point.x;
       stageDrag.startY = point.y;
       stageDrag.moved = false;
@@ -1313,7 +1515,7 @@ export function startApp(): void {
         const next = cloneTransform(stageDrag.orig);
         next.scale = clamp(pinchScale * (dist / pinchStart), 0.12, 8);
         next.rotation = pinchRotation + twist;
-        upsertTransformKeyframe(hit.clip, time, next, currentInterp);
+        recordItemTransform(hit.clip, next);
         stageDrag.moved = true;
         renderStage();
         renderTimeline();
@@ -1336,7 +1538,7 @@ export function startApp(): void {
           if (!hit) return;
           const next = cloneTransform(stageDrag.orig);
           next.rotation = stageDrag.orig.rotation + dx * 0.35;
-          upsertTransformKeyframe(hit.clip, time, next, currentInterp);
+          recordItemTransform(hit.clip, next);
         }
         stageDrag.moved = true;
         renderStage();
@@ -1357,8 +1559,9 @@ export function startApp(): void {
       }
       const hit = currentSelection();
       if (!hit) return;
-      const world = screenToWorld(project, time, point.x, point.y);
-      const start = screenToWorld(project, time, stageDrag.startX, stageDrag.startY);
+      const at = stageTime();
+      const world = screenToWorld(project, at, point.x, point.y);
+      const start = screenToWorld(project, at, stageDrag.startX, stageDrag.startY);
       const next = cloneTransform(stageDrag.orig);
       if (stageDrag.mode === "move") {
         next.x = stageDrag.orig.x + (world.x - start.x);
@@ -1371,7 +1574,7 @@ export function startApp(): void {
         next.scale = clamp(stageDrag.orig.scale * (dist / origDist), 0.12, 8);
       }
       stageDrag.moved = true;
-      upsertTransformKeyframe(hit.clip, time, next, currentInterp);
+      recordItemTransform(hit.clip, next);
       renderStage();
       renderTimeline();
     });
@@ -1400,9 +1603,9 @@ export function startApp(): void {
         const hit = currentSelection();
         if (!hit || (hit.track.kind !== "character" && hit.track.kind !== "prop" && hit.track.kind !== "text")) return;
         pushHistory();
-        const next = cloneTransform(transformAt(hit.clip, time));
+        const next = cloneTransform(itemTransform(hit.clip, time));
         next.scale = clamp(next.scale * factor, 0.12, 8);
-        upsertTransformKeyframe(hit.clip, time, next, currentInterp);
+        recordItemTransform(hit.clip, next);
         markDirty();
         renderAll();
       },
@@ -2046,13 +2249,33 @@ export function startApp(): void {
       markDirty();
       renderLibrary();
     };
+    $("saveRunPose").addEventListener("click", () => {
+      if (!runPoseEdit) return;
+      const hit = findClip(project, runPoseEdit.clipId);
+      if (!hit) return;
+      const src = pad.toDataUrl();
+      pushHistory();
+      const run = ensureRun(hit.clip);
+      if (runPoseEdit.poseIndex >= 0 && run.poses[runPoseEdit.poseIndex]) {
+        run.poses[runPoseEdit.poseIndex] = { ...run.poses[runPoseEdit.poseIndex]!, src };
+      } else if (run.poses.length < RUN_POSE_MAX) {
+        run.poses.push({ id: uid("run"), src });
+      }
+      run.enabled = true;
+      markDirty();
+      preloadProject(project, () => renderStage());
+      closeRunPoseStudio();
+    });
     $("saveDrawing").addEventListener("click", () => void saveAsset(false));
     $("overwriteDrawing").addEventListener("click", () => void saveAsset(true));
     $("loadFromLibrary").addEventListener("click", () => {
       $("studioLibrary").scrollIntoView({ behavior: "smooth" });
     });
     $("openStudio").addEventListener("click", () => openStudio());
-    $("closeStudio").addEventListener("click", () => $("drawStudio").classList.add("hidden"));
+    $("closeStudio").addEventListener("click", () => {
+      if (runPoseEdit) closeRunPoseStudio();
+      else $("drawStudio").classList.add("hidden");
+    });
     $("editAsset").addEventListener("click", () => {
       const asset = project.assets.find((item) => item.id === selectedAssetId);
       if (asset) openStudio(asset);
