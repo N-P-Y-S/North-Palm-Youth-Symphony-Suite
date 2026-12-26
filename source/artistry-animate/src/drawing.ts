@@ -8,6 +8,7 @@ interface StudioSnapshot {
   ghostMouthSrc: string | null;
   mouthShapes: MouthShape[];
   activeMouthIndex: number;
+  editingMouthIndex: number;
   tool: DrawTool;
 }
 
@@ -36,6 +37,7 @@ export class DrawingPad {
   ghostMouthSrc: string | null = null;
   mouthShapes: MouthShape[] = [];
   activeMouthIndex = -1;
+  editingMouthIndex = -1;
   onChange: (() => void) | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -97,6 +99,7 @@ export class DrawingPad {
     this.ctx.clearRect(0, 0, this.art.width, this.art.height);
     this.mouthRegion = null;
     this.ghostMouthSrc = null;
+    this.editingMouthIndex = -1;
     this.paint();
     this.notify();
   }
@@ -119,6 +122,7 @@ export class DrawingPad {
     this.mouthRegion = rig ? { ...rig.region } : null;
     this.mouthShapes = rig ? rig.shapes.map((shape) => ({ ...shape })) : [];
     this.activeMouthIndex = this.mouthShapes.length ? 0 : -1;
+    this.editingMouthIndex = -1;
     this.ghostMouthSrc = null;
     this.paint();
     this.notify();
@@ -150,12 +154,19 @@ export class DrawingPad {
     if (!this.mouthRegion) return false;
     this.snapshot();
     const src = this.extractRegion(this.mouthRegion);
-    this.mouthShapes.push({
-      id: `mouth_${Math.random().toString(36).slice(2, 9)}`,
-      name: `Mouth ${this.mouthShapes.length + 1}`,
-      src,
-    });
-    this.activeMouthIndex = this.mouthShapes.length - 1;
+    if (this.editingMouthIndex >= 0 && this.editingMouthIndex < this.mouthShapes.length) {
+      const current = this.mouthShapes[this.editingMouthIndex]!;
+      this.mouthShapes[this.editingMouthIndex] = { ...current, src };
+      this.activeMouthIndex = this.editingMouthIndex;
+    } else {
+      this.mouthShapes.push({
+        id: `mouth_${Math.random().toString(36).slice(2, 9)}`,
+        name: `Mouth ${this.mouthShapes.length + 1}`,
+        src,
+      });
+      this.activeMouthIndex = this.mouthShapes.length - 1;
+      this.editingMouthIndex = -1;
+    }
     this.notify();
     return true;
   }
@@ -165,23 +176,43 @@ export class DrawingPad {
     this.snapshot();
     this.ghostMouthSrc = this.extractRegion(this.mouthRegion);
     this.ctx.clearRect(this.mouthRegion.x, this.mouthRegion.y, this.mouthRegion.w, this.mouthRegion.h);
+    this.editingMouthIndex = -1;
+    this.paint();
+    this.notify();
+  }
+
+  async editMouthShape(index: number): Promise<void> {
+    const shape = this.mouthShapes[index];
+    if (!shape || !this.mouthRegion) return;
+    const img = await loadImage(shape.src);
+    this.snapshot();
+    const region = this.mouthRegion;
+    this.ctx.clearRect(region.x, region.y, region.w, region.h);
+    this.ctx.drawImage(img, region.x, region.y, region.w, region.h);
+    this.activeMouthIndex = index;
+    this.editingMouthIndex = index;
+    this.ghostMouthSrc = null;
+    this.setTool("pen");
     this.paint();
     this.notify();
   }
 
   selectMouthShape(index: number): void {
-    if (index < 0 || index >= this.mouthShapes.length || index === this.activeMouthIndex) return;
-    this.snapshot();
-    this.activeMouthIndex = index;
-    this.notify();
+    void this.editMouthShape(index);
   }
 
   deleteMouthShape(index: number): void {
     if (index < 0 || index >= this.mouthShapes.length) return;
     this.snapshot();
     this.mouthShapes.splice(index, 1);
-    if (this.mouthShapes.length === 0) this.activeMouthIndex = -1;
-    else this.activeMouthIndex = Math.min(index, this.mouthShapes.length - 1);
+    if (this.mouthShapes.length === 0) {
+      this.activeMouthIndex = -1;
+      this.editingMouthIndex = -1;
+    } else {
+      this.activeMouthIndex = Math.min(index, this.mouthShapes.length - 1);
+      if (this.editingMouthIndex === index) this.editingMouthIndex = -1;
+      else if (this.editingMouthIndex > index) this.editingMouthIndex -= 1;
+    }
     this.notify();
   }
 
@@ -241,6 +272,7 @@ export class DrawingPad {
       ghostMouthSrc: this.ghostMouthSrc,
       mouthShapes: this.mouthShapes.map((shape) => ({ ...shape })),
       activeMouthIndex: this.activeMouthIndex,
+      editingMouthIndex: this.editingMouthIndex,
       tool: this.tool,
     };
   }
@@ -251,6 +283,7 @@ export class DrawingPad {
     this.ghostMouthSrc = snapshot.ghostMouthSrc;
     this.mouthShapes = snapshot.mouthShapes.map((shape) => ({ ...shape }));
     this.activeMouthIndex = snapshot.activeMouthIndex;
+    this.editingMouthIndex = snapshot.editingMouthIndex;
     this.tool = snapshot.tool;
     this.lasso = [];
     this.drawing = false;

@@ -1625,6 +1625,8 @@ export function startApp(): void {
     $("toolMouth").classList.toggle("active", tool === "lasso");
     button("drawUndo").disabled = !pad.canUndo;
     button("drawRedo").disabled = !pad.canRedo;
+    $("saveMouthShape").textContent =
+      pad.editingMouthIndex >= 0 ? `Update Mouth #${pad.editingMouthIndex + 1}` : "+";
   }
 
   function renderMouthThumbs(): void {
@@ -1632,27 +1634,44 @@ export function startApp(): void {
     box.innerHTML = "";
     pad.mouthShapes.forEach((shape, index) => {
       const thumb = document.createElement("div");
-      thumb.className = `mouth-thumb${index === pad.activeMouthIndex ? " active" : ""}`;
+      const editing = index === pad.editingMouthIndex;
+      thumb.className = `mouth-thumb${index === pad.activeMouthIndex ? " active" : ""}${editing ? " editing" : ""}`;
       thumb.dataset.testid = `mouth-thumb-${index}`;
       const img = document.createElement("img");
       img.src = shape.src;
       img.alt = shape.name;
       img.title = `Mouth ${index + 1}`;
-      thumb.append(img);
-      thumb.addEventListener("click", () => {
-        pad.selectMouthShape(index);
+      const meta = document.createElement("div");
+      meta.className = "mouth-card-meta";
+      const label = document.createElement("strong");
+      label.textContent = editing ? `Editing Mouth #${index + 1}` : `Mouth #${index + 1}`;
+      const actions = document.createElement("div");
+      actions.className = "mouth-card-actions";
+      const edit = document.createElement("button");
+      edit.type = "button";
+      edit.textContent = "Edit";
+      edit.title = `Edit mouth shape ${index + 1}`;
+      edit.dataset.testid = `mouth-edit-${index}`;
+      edit.addEventListener("click", (event) => {
+        event.stopPropagation();
+        void pad.editMouthShape(index);
       });
       const del = document.createElement("button");
       del.type = "button";
       del.className = "mouth-delete";
-      del.textContent = "×";
+      del.textContent = "Delete ×";
       del.title = "Delete mouth shape";
       del.dataset.testid = `mouth-delete-${index}`;
       del.addEventListener("click", (event) => {
         event.stopPropagation();
         pad.deleteMouthShape(index);
       });
-      thumb.append(del);
+      actions.append(edit, del);
+      meta.append(label, actions);
+      thumb.append(img, meta);
+      thumb.addEventListener("click", () => {
+        void pad.editMouthShape(index);
+      });
       box.append(thumb);
     });
   }

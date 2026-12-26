@@ -454,28 +454,30 @@ input[type="text"], input[type="number"], select {
 }
 .studio-tools .hint, .studio-tools h2, .studio-tools label, .studio-tools p { margin: 4px 0; }
 .studio-tools .swatches { margin: 4px 0; }
-.mouth-thumbs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.mouth-thumbs { display: grid; gap: 8px; margin-top: 8px; }
 .mouth-thumb {
-  position: relative;
-  width: 56px;
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: 12px;
   background: #fff;
-  padding: 2px;
+  padding: 6px;
 }
-.mouth-thumb.active { outline: 2px solid var(--accent); }
-.mouth-thumb img { width: 48px; height: 40px; object-fit: contain; display: block; }
-.mouth-thumb .mouth-delete {
-  position: absolute;
-  top: -8px;
-  right: -8px;
-  min-height: 22px;
-  min-width: 22px;
-  padding: 0;
-  border-radius: 999px;
-  font-size: 12px;
-  line-height: 1;
+.mouth-thumb.active, .mouth-thumb.editing { outline: 2px solid var(--accent); }
+.mouth-thumb.editing { background: #eef5ff; }
+.mouth-thumb img { width: 52px; height: 42px; object-fit: contain; display: block; background: #fff; }
+.mouth-thumb .mouth-card-meta { display: grid; gap: 6px; }
+.mouth-thumb .mouth-card-meta strong { font-size: 13px; }
+.mouth-thumb .mouth-card-actions { display: flex; gap: 6px; }
+.mouth-thumb .mouth-card-actions button {
+  min-height: 34px;
+  min-width: 52px;
+  padding: 4px 8px;
+  font-size: 13px;
 }
+.mouth-thumb .mouth-delete { color: var(--danger); font-weight: 700; }
 .studio-library { margin-top: 8px; }
 
 #btnCameraMode.active { background: #e8f1ff; border-color: #9ec0f5; color: #17324d; }
