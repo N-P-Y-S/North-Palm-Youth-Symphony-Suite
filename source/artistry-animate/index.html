@@ -37,17 +37,6 @@
             <button type="button" id="homeSample" data-testid="home-sample">Try Sample Project</button>
             <button type="button" id="homeSettings" class="icon-btn home-gear" data-testid="home-settings" aria-label="Settings">⚙️</button>
           </div>
-          <div class="home-cloud" data-testid="home-cloud">
-            <p id="cloudSetupNote" class="cloud-setup-note" data-testid="cloud-setup-note">Cloud save is being set up</p>
-            <div id="homeCloudSignedOut" class="home-cloud-row hidden">
-              <button type="button" id="homeSignIn" class="primary" data-testid="home-sign-in">Sign in with Google</button>
-            </div>
-            <div id="homeCloudSignedIn" class="home-cloud-row hidden" data-testid="home-cloud-signed-in">
-              <img id="homeCloudAvatar" class="cloud-avatar hidden" alt="" width="40" height="40" />
-              <span id="homeCloudEmail" data-testid="home-cloud-email"></span>
-              <button type="button" id="homeSignOut" data-testid="home-sign-out">Sign out</button>
-            </div>
-          </div>
           <p class="home-version" data-testid="home-version">v3.3</p>
         </header>
 
@@ -67,6 +56,21 @@
           <p id="cloudHomeHint" class="hint" data-testid="cloud-home-hint">Cloud save is being set up</p>
           <div id="cloudProjectGrid" class="project-grid" data-testid="cloud-project-grid"></div>
         </section>
+
+        <div class="home-account-bar" data-testid="home-cloud">
+          <p id="cloudSetupNote" class="cloud-setup-note" data-testid="cloud-setup-note">Cloud save is being set up</p>
+          <div id="homeCloudSignedOut" class="home-cloud-row hidden">
+            <button type="button" id="homeSignIn" class="google-signin-btn" data-testid="home-sign-in">
+              <img class="google-signin-g" src="./google-g.png" alt="" width="20" height="20" />
+              <span>Sign in with Google</span>
+            </button>
+          </div>
+          <div id="homeCloudSignedIn" class="home-account-chip hidden" data-testid="home-cloud-signed-in">
+            <img id="homeCloudAvatar" class="cloud-avatar hidden" alt="" width="32" height="32" />
+            <span id="homeCloudEmail" data-testid="home-cloud-email"></span>
+            <button type="button" id="homeSignOut" class="home-sign-out" data-testid="home-sign-out">Sign out</button>
+          </div>
+        </div>
 
         <footer class="home-footer" data-testid="home-footer">
           <a href="./privacy.html" data-testid="privacy-link">Privacy</a>
