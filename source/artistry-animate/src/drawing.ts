@@ -1,6 +1,20 @@
-import type { MouthRegion } from "./types";
+import type { MouthRegion, MouthShape } from "./types";
 
-export type DrawTool = "pen" | "eraser" | "lasso";
+export type DrawTool = "pen" | "eraser" | "lasso" | "fill";
+
+interface StudioSnapshot {
+  pixels: ImageData;
+  mouthRegion: MouthRegion | null;
+  ghostMouthSrc: string | null;
+  mouthShapes: MouthShape[];
+  activeMouthIndex: number;
+  editingMouthIndex: number;
+  tool: DrawTool;
+}
+
+const HISTORY_LIMIT = 32;
+const FILL_TOLERANCE = 56;
+const FILL_FRINGE = 108;
 
 export class DrawingPad {
   readonly canvas: HTMLCanvasElement;
@@ -11,8 +25,8 @@ export class DrawingPad {
   private tool: DrawTool = "pen";
   private lastX = 0;
   private lastY = 0;
-  private undoStack: ImageData[] = [];
-  private redoStack: ImageData[] = [];
+  private undoStack: StudioSnapshot[] = [];
+  private redoStack: StudioSnapshot[] = [];
   private lasso: { x: number; y: number }[] = [];
   color = "#1a1a1a";
   size = 8;
@@ -21,6 +35,10 @@ export class DrawingPad {
   lastSavedSrc: string | null = null;
   mouthRegion: MouthRegion | null = null;
   ghostMouthSrc: string | null = null;
+  mouthShapes: MouthShape[] = [];
+  activeMouthIndex = -1;
+  editingMouthIndex = -1;
+  onChange: (() => void) | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -30,37 +48,50 @@ export class DrawingPad {
     this.art = document.createElement("canvas");
     this.art.width = canvas.width;
     this.art.height = canvas.height;
-    const ctx = this.art.getContext("2d");
+    const ctx = this.art.getContext("2d", { willReadFrequently: true });
     if (!ctx) throw new Error("Drawing buffer unavailable");
     this.ctx = ctx;
     this.bind();
     this.clear(false);
   }
 
+  get currentTool(): DrawTool {
+    return this.tool;
+  }
+
+  get canUndo(): boolean {
+    return this.undoStack.length > 0;
+  }
+
+  get canRedo(): boolean {
+    return this.redoStack.length > 0;
+  }
+
   setTool(tool: DrawTool): void {
     this.tool = tool;
+    this.canvas.style.cursor = tool === "fill" ? "cell" : "crosshair";
+    this.notify();
   }
 
   snapshot(): void {
-    this.undoStack.push(this.ctx.getImageData(0, 0, this.art.width, this.art.height));
-    if (this.undoStack.length > 40) this.undoStack.shift();
+    this.undoStack.push(this.capture());
+    if (this.undoStack.length > HISTORY_LIMIT) this.undoStack.shift();
     this.redoStack = [];
+    this.notify();
   }
 
   undo(): void {
     const prev = this.undoStack.pop();
     if (!prev) return;
-    this.redoStack.push(this.ctx.getImageData(0, 0, this.art.width, this.art.height));
-    this.ctx.putImageData(prev, 0, 0);
-    this.paint();
+    this.redoStack.push(this.capture());
+    this.restore(prev);
   }
 
   redo(): void {
     const next = this.redoStack.pop();
     if (!next) return;
-    this.undoStack.push(this.ctx.getImageData(0, 0, this.art.width, this.art.height));
-    this.ctx.putImageData(next, 0, 0);
-    this.paint();
+    this.undoStack.push(this.capture());
+    this.restore(next);
   }
 
   clear(record = true): void {
@@ -68,14 +99,19 @@ export class DrawingPad {
     this.ctx.clearRect(0, 0, this.art.width, this.art.height);
     this.mouthRegion = null;
     this.ghostMouthSrc = null;
+    this.editingMouthIndex = -1;
     this.paint();
+    this.notify();
   }
 
   toDataUrl(): string {
     return this.art.toDataURL("image/png");
   }
 
-  async loadFromSrc(src: string): Promise<void> {
+  async loadFromSrc(
+    src: string,
+    rig?: { region: MouthRegion; shapes: MouthShape[] } | null,
+  ): Promise<void> {
     const img = await loadImage(src);
     this.snapshot();
     this.ctx.clearRect(0, 0, this.art.width, this.art.height);
@@ -83,7 +119,13 @@ export class DrawingPad {
     const w = img.width * scale;
     const h = img.height * scale;
     this.ctx.drawImage(img, (this.art.width - w) / 2, (this.art.height - h) / 2, w, h);
+    this.mouthRegion = rig ? { ...rig.region } : null;
+    this.mouthShapes = rig ? rig.shapes.map((shape) => ({ ...shape })) : [];
+    this.activeMouthIndex = this.mouthShapes.length ? 0 : -1;
+    this.editingMouthIndex = -1;
+    this.ghostMouthSrc = null;
     this.paint();
+    this.notify();
   }
 
   extractRegion(region: MouthRegion): string {
@@ -108,18 +150,85 @@ export class DrawingPad {
     return canvas.toDataURL("image/png");
   }
 
+  saveMouthShape(): boolean {
+    if (!this.mouthRegion) return false;
+    this.snapshot();
+    const src = this.extractRegion(this.mouthRegion);
+    if (this.editingMouthIndex >= 0 && this.editingMouthIndex < this.mouthShapes.length) {
+      const current = this.mouthShapes[this.editingMouthIndex]!;
+      this.mouthShapes[this.editingMouthIndex] = { ...current, src };
+      this.activeMouthIndex = this.editingMouthIndex;
+    } else {
+      this.mouthShapes.push({
+        id: `mouth_${Math.random().toString(36).slice(2, 9)}`,
+        name: `Mouth ${this.mouthShapes.length + 1}`,
+        src,
+      });
+      this.activeMouthIndex = this.mouthShapes.length - 1;
+      this.editingMouthIndex = -1;
+    }
+    this.notify();
+    return true;
+  }
+
   clearMouthZone(): void {
     if (!this.mouthRegion) return;
     this.snapshot();
     this.ghostMouthSrc = this.extractRegion(this.mouthRegion);
     this.ctx.clearRect(this.mouthRegion.x, this.mouthRegion.y, this.mouthRegion.w, this.mouthRegion.h);
+    this.editingMouthIndex = -1;
     this.paint();
+    this.notify();
+  }
+
+  async editMouthShape(index: number): Promise<void> {
+    const shape = this.mouthShapes[index];
+    if (!shape || !this.mouthRegion) return;
+    const img = await loadImage(shape.src);
+    this.snapshot();
+    const region = this.mouthRegion;
+    this.ctx.clearRect(region.x, region.y, region.w, region.h);
+    this.ctx.drawImage(img, region.x, region.y, region.w, region.h);
+    this.activeMouthIndex = index;
+    this.editingMouthIndex = index;
+    this.ghostMouthSrc = null;
+    this.setTool("pen");
+    this.paint();
+    this.notify();
+  }
+
+  selectMouthShape(index: number): void {
+    void this.editMouthShape(index);
+  }
+
+  deleteMouthShape(index: number): void {
+    if (index < 0 || index >= this.mouthShapes.length) return;
+    this.snapshot();
+    this.mouthShapes.splice(index, 1);
+    if (this.mouthShapes.length === 0) {
+      this.activeMouthIndex = -1;
+      this.editingMouthIndex = -1;
+    } else {
+      this.activeMouthIndex = Math.min(index, this.mouthShapes.length - 1);
+      if (this.editingMouthIndex === index) this.editingMouthIndex = -1;
+      else if (this.editingMouthIndex > index) this.editingMouthIndex -= 1;
+    }
+    this.notify();
   }
 
   setOnion(src: string | null, on: boolean): void {
     this.onionSrc = src;
     this.onionOn = on;
     this.paint();
+  }
+
+  fillAt(x: number, y: number): void {
+    const px = Math.max(0, Math.min(this.art.width - 1, Math.floor(x)));
+    const py = Math.max(0, Math.min(this.art.height - 1, Math.floor(y)));
+    this.snapshot();
+    floodFill(this.ctx, px, py, this.color);
+    this.paint();
+    this.notify();
   }
 
   paint(): void {
@@ -156,6 +265,36 @@ export class DrawingPad {
     finish();
   }
 
+  private capture(): StudioSnapshot {
+    return {
+      pixels: this.ctx.getImageData(0, 0, this.art.width, this.art.height),
+      mouthRegion: this.mouthRegion ? { ...this.mouthRegion } : null,
+      ghostMouthSrc: this.ghostMouthSrc,
+      mouthShapes: this.mouthShapes.map((shape) => ({ ...shape })),
+      activeMouthIndex: this.activeMouthIndex,
+      editingMouthIndex: this.editingMouthIndex,
+      tool: this.tool,
+    };
+  }
+
+  private restore(snapshot: StudioSnapshot): void {
+    this.ctx.putImageData(snapshot.pixels, 0, 0);
+    this.mouthRegion = snapshot.mouthRegion ? { ...snapshot.mouthRegion } : null;
+    this.ghostMouthSrc = snapshot.ghostMouthSrc;
+    this.mouthShapes = snapshot.mouthShapes.map((shape) => ({ ...shape }));
+    this.activeMouthIndex = snapshot.activeMouthIndex;
+    this.editingMouthIndex = snapshot.editingMouthIndex;
+    this.tool = snapshot.tool;
+    this.lasso = [];
+    this.drawing = false;
+    this.paint();
+    this.notify();
+  }
+
+  private notify(): void {
+    this.onChange?.();
+  }
+
   private drawMouthOverlay(): void {
     if (this.mouthRegion) {
       this.view.save();
@@ -187,10 +326,16 @@ export class DrawingPad {
 
   private bind(): void {
     this.canvas.style.touchAction = "none";
+    this.canvas.style.cursor = "crosshair";
     this.canvas.addEventListener("pointerdown", (event) => {
       this.canvas.setPointerCapture(event.pointerId);
       const p = this.point(event);
+      if (this.tool === "fill") {
+        this.fillAt(p.x, p.y);
+        return;
+      }
       if (this.tool === "lasso") {
+        this.snapshot();
         this.lasso = [p];
         this.drawing = true;
         this.paint();
@@ -209,6 +354,7 @@ export class DrawingPad {
         this.paint();
         return;
       }
+      if (this.tool === "fill") return;
       const points = event.getCoalescedEvents?.() ?? [event];
       for (const point of points) {
         const p = this.point(point);
@@ -228,6 +374,7 @@ export class DrawingPad {
       this.lasso = [];
       this.drawing = false;
       this.paint();
+      this.notify();
     };
     this.canvas.addEventListener("pointerup", end);
     this.canvas.addEventListener("pointercancel", end);
@@ -254,6 +401,143 @@ export class DrawingPad {
     this.lastY = y;
     this.paint();
   }
+}
+
+function parseColor(color: string): [number, number, number, number] {
+  const hex = color.trim();
+  if (hex.startsWith("#") && (hex.length === 7 || hex.length === 4)) {
+    if (hex.length === 4) {
+      const r = Number.parseInt(hex[1]! + hex[1]!, 16);
+      const g = Number.parseInt(hex[2]! + hex[2]!, 16);
+      const b = Number.parseInt(hex[3]! + hex[3]!, 16);
+      return [r, g, b, 255];
+    }
+    return [
+      Number.parseInt(hex.slice(1, 3), 16),
+      Number.parseInt(hex.slice(3, 5), 16),
+      Number.parseInt(hex.slice(5, 7), 16),
+      255,
+    ];
+  }
+  return [26, 26, 26, 255];
+}
+
+function colorDistance(
+  data: Uint8ClampedArray,
+  index: number,
+  r: number,
+  g: number,
+  b: number,
+  a: number,
+): number {
+  const dr = data[index]! - r;
+  const dg = data[index + 1]! - g;
+  const db = data[index + 2]! - b;
+  const da = data[index + 3]! - a;
+  return Math.sqrt(dr * dr + dg * dg + db * db + da * da);
+}
+
+function isTransparent(data: Uint8ClampedArray, index: number): boolean {
+  return data[index + 3]! < 12;
+}
+
+function matchesSeed(
+  data: Uint8ClampedArray,
+  index: number,
+  sr: number,
+  sg: number,
+  sb: number,
+  sa: number,
+): boolean {
+  if (sa < 12 && isTransparent(data, index)) return true;
+  return colorDistance(data, index, sr, sg, sb, sa) <= FILL_TOLERANCE;
+}
+
+function isOutlinePixel(data: Uint8ClampedArray, index: number): boolean {
+  const a = data[index + 3]!;
+  if (a < 140) return false;
+  const lum = 0.2126 * data[index]! + 0.7152 * data[index + 1]! + 0.0722 * data[index + 2]!;
+  return lum < 70;
+}
+
+function floodFill(ctx: CanvasRenderingContext2D, sx: number, sy: number, color: string): void {
+  const { width, height } = ctx.canvas;
+  const image = ctx.getImageData(0, 0, width, height);
+  const data = image.data;
+  const start = (sy * width + sx) * 4;
+  const sr = data[start]!;
+  const sg = data[start + 1]!;
+  const sb = data[start + 2]!;
+  const sa = data[start + 3]!;
+  const [fr, fg, fb, fa] = parseColor(color);
+  if (sa >= 12 && colorDistance(data, start, fr, fg, fb, fa) <= 4) return;
+
+  const filled = new Uint8Array(width * height);
+  const stack: number[] = [sx, sy];
+
+  const tryPush = (x: number, y: number) => {
+    if (x < 0 || y < 0 || x >= width || y >= height) return;
+    const id = y * width + x;
+    if (filled[id]) return;
+    if (!matchesSeed(data, id * 4, sr, sg, sb, sa)) return;
+    stack.push(x, y);
+  };
+
+  while (stack.length) {
+    const y = stack.pop()!;
+    let x = stack.pop()!;
+    let left = x;
+    while (left >= 0 && !filled[y * width + left] && matchesSeed(data, (y * width + left) * 4, sr, sg, sb, sa)) {
+      left -= 1;
+    }
+    left += 1;
+    let right = x;
+    while (right < width && !filled[y * width + right] && matchesSeed(data, (y * width + right) * 4, sr, sg, sb, sa)) {
+      right += 1;
+    }
+    right -= 1;
+    for (let i = left; i <= right; i += 1) {
+      const id = y * width + i;
+      filled[id] = 1;
+      const p = id * 4;
+      data[p] = fr;
+      data[p + 1] = fg;
+      data[p + 2] = fb;
+      data[p + 3] = fa;
+      tryPush(i, y - 1);
+      tryPush(i, y + 1);
+    }
+  }
+
+  for (let pass = 0; pass < 2; pass += 1) {
+    const next = filled.slice();
+    for (let y = 0; y < height; y += 1) {
+      for (let x = 0; x < width; x += 1) {
+        const id = y * width + x;
+        if (filled[id]) continue;
+        const neighbors = [
+          x > 0 ? filled[id - 1] : 0,
+          x < width - 1 ? filled[id + 1] : 0,
+          y > 0 ? filled[id - width] : 0,
+          y < height - 1 ? filled[id + width] : 0,
+        ];
+        if (!neighbors.some(Boolean)) continue;
+        const p = id * 4;
+        if (isOutlinePixel(data, p)) continue;
+        const dist = sa < 12 && isTransparent(data, p) ? 0 : colorDistance(data, p, sr, sg, sb, sa);
+        if (dist > FILL_FRINGE && data[p + 3]! > 40) continue;
+        const t = Math.max(0.35, 1 - dist / FILL_FRINGE);
+        data[p] = Math.round(data[p]! * (1 - t) + fr * t);
+        data[p + 1] = Math.round(data[p + 1]! * (1 - t) + fg * t);
+        data[p + 2] = Math.round(data[p + 2]! * (1 - t) + fb * t);
+        data[p + 3] = Math.max(data[p + 3]!, Math.round(fa * t));
+        next[id] = 1;
+      }
+    }
+    filled.set(next);
+  }
+
+  ctx.putImageData(image, 0, 0);
 }
 
 function loadImage(src: string): Promise<HTMLImageElement> {

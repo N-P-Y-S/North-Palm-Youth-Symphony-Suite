@@ -69,3 +69,28 @@ export interface V1Project {
   voiceover: Voiceover | null;
   updatedAt: number;
 }
+
+export interface V2CameraState {
+  zoom: number;
+  panX: number;
+  panY: number;
+  rotation?: number;
+}
+
+export interface V2Project {
+  version: 2;
+  id: string;
+  title: string;
+  fps: 24;
+  aspect: "landscape" | "portrait";
+  width: number;
+  height: number;
+  assets: Asset[];
+  tracks: Track[];
+  soundtrack: SoundtrackItem[];
+  customSfx: Project["customSfx"];
+  talkSensitivity: number;
+  voiceover: Voiceover | null;
+  updatedAt: number;
+  folderId?: string | null;
+}

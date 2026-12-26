@@ -1,6 +1,6 @@
 import { decodeAudio, playSfx } from "./audio";
-import { projectDuration, renderProject, setAudioBuffer } from "./render";
-import type { Project, SfxId } from "./types";
+import { clipAudioGain, projectDuration, renderProject, setAudioBuffer } from "./render";
+import type { Project, SfxId, Track } from "./types";
 
 function pickMime(): string {
   const types = [
@@ -15,20 +15,25 @@ function pickMime(): string {
 async function scheduleClipAudio(
   audioCtx: AudioContext,
   mix: MediaStreamAudioDestinationNode,
-  src: string,
-  when: number,
-  offset: number,
-  duration: number,
+  track: Track,
+  clip: Track["clips"][number],
   scheduled: AudioBufferSourceNode[],
 ): Promise<void> {
-  const buffer = await decodeAudio(audioCtx, src);
-  setAudioBuffer(src, buffer);
+  if (!clip.audioSrc) return;
+  const buffer = await decodeAudio(audioCtx, clip.audioSrc);
+  setAudioBuffer(clip.audioSrc, buffer);
   const source = audioCtx.createBufferSource();
   source.buffer = buffer;
-  source.connect(mix);
-  const startAt = audioCtx.currentTime + Math.max(0, when);
-  const delay = when < 0 ? -when : 0;
-  source.start(startAt, offset + delay, Math.max(0.02, duration - delay));
+  const gain = audioCtx.createGain();
+  source.connect(gain).connect(mix);
+  const startAt = audioCtx.currentTime + Math.max(0, clip.start);
+  source.start(startAt, clip.audioOffset ?? 0, Math.max(0.02, clip.duration));
+  const steps = Math.max(4, Math.ceil(clip.duration * 24));
+  for (let i = 0; i <= steps; i += 1) {
+    const local = (i / steps) * clip.duration;
+    const value = clipAudioGain(track, clip, clip.start + local);
+    gain.gain.setValueAtTime(value, startAt + local);
+  }
   scheduled.push(source);
 }
 
@@ -49,15 +54,7 @@ export async function exportProjectVideo(
       if (clip.sfxId && clip.sfxId !== "custom") {
         playSfx(audioCtx, clip.sfxId, audioCtx.currentTime + clip.start, mix);
       } else if (clip.audioSrc) {
-        await scheduleClipAudio(
-          audioCtx,
-          mix,
-          clip.audioSrc,
-          clip.start,
-          clip.audioOffset ?? 0,
-          clip.duration,
-          scheduled,
-        );
+        await scheduleClipAudio(audioCtx, mix, track, clip, scheduled);
       }
     }
   }

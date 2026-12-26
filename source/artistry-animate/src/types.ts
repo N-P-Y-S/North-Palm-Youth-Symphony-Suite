@@ -3,6 +3,7 @@ export type Interp = "smooth" | "snap";
 export type AssetKind = "pose" | "prop" | "photo" | "mouth";
 export type TrackKind = "voice" | "character" | "prop" | "text" | "camera" | "sfx";
 export type TextStyle = "comic" | "speech" | "thought";
+export type TransitionKind = "cut" | "fade" | "dissolve";
 export type SfxId =
   | "pop"
   | "click"
@@ -26,6 +27,7 @@ export interface CameraState {
   zoom: number;
   panX: number;
   panY: number;
+  rotation: number;
 }
 
 export interface TransformKeyframe {
@@ -100,6 +102,7 @@ export interface Clip {
   audioDuration?: number;
   soundtrackId?: string;
   customSfxId?: string;
+  transitionOut?: TransitionKind;
 }
 
 export interface Track {
@@ -107,6 +110,7 @@ export interface Track {
   name: string;
   kind: TrackKind;
   clips: Clip[];
+  locked?: boolean;
 }
 
 export interface Voiceover {
@@ -116,7 +120,7 @@ export interface Voiceover {
 }
 
 export interface Project {
-  version: 2;
+  version: 3;
   id: string;
   title: string;
   fps: 24;
@@ -130,6 +134,22 @@ export interface Project {
   talkSensitivity: number;
   voiceover: Voiceover | null;
   updatedAt: number;
+  folderId: string | null;
+}
+
+export interface Folder {
+  id: string;
+  name: string;
+  createdAt: number;
+}
+
+export interface ProjectSummary {
+  id: string;
+  title: string;
+  folderId: string | null;
+  aspect: Aspect;
+  updatedAt: number;
+  thumbnail?: string;
 }
 
 export interface HitClip {
@@ -141,8 +161,15 @@ export const FPS = 24;
 export const LANDSCAPE = { width: 1280, height: 720 } as const;
 export const PORTRAIT = { width: 720, height: 1280 } as const;
 export const DEFAULT_TALK_SENSITIVITY = 0.045;
-export const LABEL_W = 148;
+export const LABEL_W = 176;
 export const HEADER_H = 30;
-export const ROW_H = 38;
+export const ROW_H = 40;
 export const HANDLE_W = 18;
 export const PLAYHEAD_GRAB = 16;
+export const CAM_ZOOM_MIN = 0.25;
+export const CAM_ZOOM_MAX = 12;
+export const MAX_TRACKS_PER_KIND = 5;
+export const SNAP_PX = 9;
+export const TRANSITION_SEC = 0.4;
+export const HISTORY_LIMIT = 32;
+export const APP_VERSION = "v3.0";

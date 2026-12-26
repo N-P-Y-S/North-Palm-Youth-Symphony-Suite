@@ -1,7 +1,16 @@
 import { STARTER_SFX, MicMeter, decodeAudio, paintWaveform, playSfx } from "./audio";
-import { loadProject, saveProject } from "./db";
+import {
+  deleteFolder,
+  deleteProject,
+  listFolders,
+  listProjectSummaries,
+  loadProjectById,
+  saveFolder,
+  saveProject,
+} from "./db";
 import { DrawingPad } from "./drawing";
 import { exportProjectVideo } from "./export";
+import { HistoryStack } from "./history";
 import { clamp, downloadBlob, formatTime, readFileAsDataUrl, uid } from "./ids";
 import {
   cameraAtClip,
@@ -15,9 +24,22 @@ import {
   upsertTransformKeyframe,
 } from "./keyframes";
 import { migrateProject } from "./migrate";
-import { createEmptyProject, createSampleProject, defaultTransform, makeClip } from "./project";
 import {
+  canAddTrack,
+  createEmptyProject,
+  createSampleProject,
+  defaultTransform,
+  duplicateProject,
+  firstTrack,
+  makeClip,
+  makeTrack,
+  tracksOfKind,
+  trackLabel,
+} from "./project";
+import {
+  adjacentSeams,
   canvasPoint,
+  clipAudioGain,
   findClip,
   getAudioBuffer,
   hitTest,
@@ -28,6 +50,22 @@ import {
   screenToWorld,
   setAudioBuffer,
 } from "./render";
+import {
+  DEFAULT_SHORTCUTS,
+  applyTheme,
+  eventMatchesKey,
+  formatShortcut,
+  loadShortcuts,
+  loadSplitHeight,
+  loadTheme,
+  modifierHeld,
+  saveShortcuts,
+  saveSplitHeight,
+  saveTheme,
+  type RotateModifier,
+  type ShortcutMap,
+  type ThemeName,
+} from "./settings";
 import { makeWiggleFrames } from "./stick";
 import type {
   Aspect,
@@ -35,16 +73,29 @@ import type {
   CameraState,
   Clip,
   CustomSfx,
+  Folder,
   Interp,
-  MouthShape,
   Project,
   SoundtrackItem,
   Track,
+  TrackKind,
   Transform,
+  TransitionKind,
 } from "./types";
-import { HANDLE_W, HEADER_H, LABEL_W, PLAYHEAD_GRAB, ROW_H } from "./types";
+import {
+  APP_VERSION,
+  CAM_ZOOM_MAX,
+  CAM_ZOOM_MIN,
+  HANDLE_W,
+  HEADER_H,
+  LABEL_W,
+  PLAYHEAD_GRAB,
+  ROW_H,
+  SNAP_PX,
+} from "./types";
 
 const COLORS = ["#1a1a1a", "#2f6fed", "#e23b3b", "#2f9e62", "#f0b429", "#ffffff", "#7a4b2a", "#8b5cf6"];
+
 function $(id: string): HTMLElement {
   const el = document.getElementById(id);
   if (!el) throw new Error(`Missing #${id}`);
@@ -59,11 +110,16 @@ function select(id: string): HTMLSelectElement {
   return $(id) as HTMLSelectElement;
 }
 
+function button(id: string): HTMLButtonElement {
+  return $(id) as HTMLButtonElement;
+}
+
 export function startApp(): void {
   const stage = $("stageCanvas") as HTMLCanvasElement;
   const timeline = $("timelineCanvas") as HTMLCanvasElement;
   const drawCanvas = $("drawCanvas") as HTMLCanvasElement;
   const pad = new DrawingPad(drawCanvas);
+  const history = new HistoryStack();
 
   let project: Project = createSampleProject();
   let time = 0;
@@ -72,12 +128,22 @@ export function startApp(): void {
   let playOffset = 0;
   let selectedAssetId: string | null = null;
   let selectedClipId: string | null = null;
+  let selectedTrackId: string | null = null;
   let pxPerSec = 80;
   let saveTimer = 0;
   let cameraMode = false;
   let currentInterp: Interp = "smooth";
   let editingAssetId: string | null = null;
-  let studioMouths: MouthShape[] = [];
+  let view: "home" | "editor" = "home";
+  let folders: Folder[] = [];
+  let activeFolderId: string | "all" = "all";
+  let shortcuts: ShortcutMap = loadShortcuts();
+  let theme: ThemeName = loadTheme();
+  let snapLine: { x: number; end: boolean } | null = null;
+  let transitionClipId: string | null = null;
+  let capturingShortcut: keyof ShortcutMap | null = null;
+  let autoScrollRaf = 0;
+  let playheadEdgeDir = 0;
   const audioCtx = new AudioContext();
   const liveSources: AudioBufferSourceNode[] = [];
   const mic = new MicMeter();
@@ -86,40 +152,85 @@ export function startApp(): void {
   let previewAudio: HTMLAudioElement | null = null;
 
   const stageDrag = {
-    mode: "" as "" | "move" | "rotate" | "nw" | "ne" | "sw" | "se" | "n" | "s" | "e" | "w" | "camera",
+    mode: "" as "" | "move" | "rotate" | "nw" | "ne" | "sw" | "se" | "n" | "s" | "e" | "w" | "camera" | "mod-rotate",
     startX: 0,
     startY: 0,
     orig: { x: 0, y: 0, scale: 1, rotation: 0 } as Transform,
     origCam: defaultCamera(),
     moved: false,
+    historyPushed: false,
   };
 
   const timelineDrag = {
     clipId: "" as string,
-    mode: "" as "" | "move" | "start" | "end" | "scrub",
+    mode: "" as "" | "move" | "start" | "end" | "scrub" | "key",
     startX: 0,
     origStart: 0,
     origDuration: 0,
     origOffset: 0,
+    origKeyT: 0,
     moved: false,
+    historyPushed: false,
   };
 
   const pointers = new Map<number, { x: number; y: number }>();
   let pinchStart = 0;
+  let pinchAngle = 0;
   let pinchZoom = 1;
+  let pinchScale = 1;
+  let pinchRotation = 0;
+  let pinchCamRot = 0;
+
+  const libraryDrag = {
+    assetId: "" as string,
+    active: false,
+    pointerId: -1,
+  };
 
   function duration(): number {
     return projectDuration(project);
   }
 
-  function markDirty(): void {
+  function toast(message: string): void {
+    const el = $("toast");
+    el.textContent = message;
+    el.classList.remove("hidden");
+    window.setTimeout(() => el.classList.add("hidden"), 1800);
+  }
+
+  function setSaved(state: "saved" | "saving" | "unsaved"): void {
+    $("savedIndicator").textContent = state === "saved" ? "Saved" : state === "saving" ? "Saving…" : "Unsaved";
+  }
+
+  function updateUndoButtons(): void {
+    button("btnUndo").disabled = !history.canUndo;
+    button("btnRedo").disabled = !history.canRedo;
+  }
+
+  function pushHistory(): void {
+    history.push(project);
+    updateUndoButtons();
+  }
+
+  function markDirty(recordHistory = false): void {
+    if (recordHistory) pushHistory();
     project.updatedAt = Date.now();
+    setSaved("unsaved");
     window.clearTimeout(saveTimer);
     saveTimer = window.setTimeout(() => {
-      void saveProject(project);
+      setSaved("saving");
+      void saveProject(project).then(() => setSaved("saved"));
     }, 350);
-    $("projectTitleLabel").textContent = project.title;
+    $("projectTitleBtn").textContent = project.title;
     $("aspectLabel").textContent = project.aspect === "portrait" ? "9:16" : "16:9";
+  }
+
+  async function saveNow(showToast = false): Promise<void> {
+    window.clearTimeout(saveTimer);
+    setSaved("saving");
+    await saveProject(project);
+    setSaved("saved");
+    if (showToast) toast("Project saved!");
   }
 
   async function preloadAudio(): Promise<void> {
@@ -140,28 +251,65 @@ export function startApp(): void {
     }
   }
 
-  function setProject(next: Project, hideWelcome = true): void {
+  function showHome(): void {
+    pause();
+    view = "home";
+    $("homeScreen").classList.remove("hidden");
+    $("app").classList.add("hidden");
+    $("fileMenu").classList.add("hidden");
+    void renderHome();
+  }
+
+  function showEditor(): void {
+    view = "editor";
+    $("homeScreen").classList.add("hidden");
+    $("app").classList.remove("hidden");
+    requestAnimationFrame(() => {
+      fitStage();
+      renderAll();
+    });
+  }
+
+  function setProject(next: Project, openEditor = true): void {
     pause();
     project = next;
     time = 0;
     selectedClipId = null;
+    selectedTrackId = project.tracks[0]?.id ?? null;
     selectedAssetId = project.assets[0]?.id ?? null;
     cameraMode = false;
     $("btnCameraMode").classList.remove("active");
-    preloadProject(project, () => renderAll());
-    if (hideWelcome) $("welcome").classList.add("hidden");
+    history.reset();
+    updateUndoButtons();
+    preloadProject(project, () => {
+      renderAll();
+      requestAnimationFrame(() => renderStage());
+    });
     input("talkSensitivity").value = String(project.talkSensitivity);
-    markDirty();
+    $("projectTitleBtn").textContent = project.title;
+    $("aspectLabel").textContent = project.aspect === "portrait" ? "9:16" : "16:9";
+    void saveProject(project).then(() => setSaved("saved"));
     void preloadAudio().then(() => renderAll());
-    renderAll();
+    if (openEditor) showEditor();
+    else renderAll();
   }
 
   function currentSelection(): { track: Track; clip: Clip } | null {
     return selectedClipId ? findClip(project, selectedClipId) : null;
   }
 
+  function targetTrack(kind: TrackKind): Track {
+    const selected = selectedTrackId ? project.tracks.find((track) => track.id === selectedTrackId) : null;
+    if (selected && selected.kind === kind) return selected;
+    const hit = currentSelection();
+    if (hit && hit.track.kind === kind) return hit.track;
+    const first = firstTrack(project, kind);
+    if (!first) throw new Error(`Missing ${kind} track`);
+    return first;
+  }
+
   function ensureCameraClip(): Clip {
-    const track = project.tracks.find((item) => item.kind === "camera");
+    const track = firstTrack(project, "camera");
     if (!track) throw new Error("Missing camera track");
     let clip = track.clips.find((item) => time >= item.start && time < item.start + item.duration);
     if (!clip) {
@@ -175,20 +323,29 @@ export function startApp(): void {
       track.clips.push(clip);
     }
     selectedClipId = clip.id;
+    selectedTrackId = track.id;
     return clip;
   }
 
   function currentCamera(): CameraState {
-    const track = project.tracks.find((item) => item.kind === "camera");
+    const track = firstTrack(project, "camera");
     const clip = track?.clips.find((item) => time >= item.start && time < item.start + item.duration);
     return clip ? cameraAtClip(clip, time) : defaultCamera();
   }
 
-  function recordCamera(camera: CameraState): void {
+  function recordCamera(camera: CameraState, recordHistory = false): void {
     const clip = ensureCameraClip();
     upsertCameraKeyframe(clip, time, camera, currentInterp);
-    markDirty();
+    markDirty(recordHistory);
     renderAll();
+  }
+
+  function clipKeys(track: Track, clip: Clip): { t: number; interp: Interp }[] {
+    if (track.kind === "camera") return (clip.cameraKeyframes ?? []).map((key) => ({ t: key.t, interp: key.interp }));
+    if (track.kind === "character" || track.kind === "prop" || track.kind === "text") {
+      return clip.keyframes.map((key) => ({ t: key.t, interp: key.interp }));
+    }
+    return [];
   }
 
   function renderLibrary(): void {
@@ -214,20 +371,66 @@ export function startApp(): void {
     card.type = "button";
     card.className = `asset-card${asset.id === selectedAssetId ? " selected" : ""}`;
     card.dataset.testid = `asset-${asset.name}`;
+    card.dataset.assetId = asset.id;
     card.innerHTML = `<img alt="" src="${asset.src}" /><span>${asset.name}</span>`;
     card.addEventListener("click", () => {
+      if (libraryDrag.active) return;
       selectedAssetId = asset.id;
       if (forStudio) {
-        void pad.loadFromSrc(asset.src);
+        void pad.loadFromSrc(asset.src, asset.mouthRig ? { region: asset.mouthRig.region, shapes: asset.mouthRig.shapes } : null);
         editingAssetId = asset.id;
         input("saveName").value = asset.name;
-        studioMouths = asset.mouthRig?.shapes.map((shape) => ({ ...shape })) ?? [];
-        if (asset.mouthRig) pad.mouthRegion = { ...asset.mouthRig.region };
         renderMouthThumbs();
       }
       renderLibrary();
     });
+    if (!forStudio && (asset.kind === "pose" || asset.kind === "prop" || asset.kind === "photo" || asset.kind === "mouth")) {
+      card.addEventListener("pointerdown", (event) => startLibraryDrag(event, asset));
+    }
     return card;
+  }
+
+  function startLibraryDrag(event: PointerEvent, asset: Asset): void {
+    selectedAssetId = asset.id;
+    libraryDrag.assetId = asset.id;
+    libraryDrag.active = false;
+    libraryDrag.pointerId = event.pointerId;
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== libraryDrag.pointerId) return;
+      if (!libraryDrag.active && Math.hypot(ev.clientX - startX, ev.clientY - startY) > 8) {
+        libraryDrag.active = true;
+        const ghost = $("dragGhost");
+        ghost.innerHTML = `<img alt="" src="${asset.src}" />`;
+        ghost.classList.remove("hidden");
+      }
+      if (libraryDrag.active) {
+        const ghost = $("dragGhost");
+        ghost.style.left = `${ev.clientX}px`;
+        ghost.style.top = `${ev.clientY}px`;
+      }
+    };
+    const up = (ev: PointerEvent) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      $("dragGhost").classList.add("hidden");
+      if (libraryDrag.active) {
+        const frame = $("stageFrame").getBoundingClientRect();
+        if (ev.clientX >= frame.left && ev.clientX <= frame.right && ev.clientY >= frame.top && ev.clientY <= frame.bottom) {
+          const point = canvasPoint(stage, ev);
+          const world = screenToWorld(project, time, point.x, point.y);
+          placeAssetAt(asset, world.x, world.y);
+        }
+      }
+      window.setTimeout(() => {
+        libraryDrag.active = false;
+      }, 0);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
   }
 
   function renderSfx(): void {
@@ -315,8 +518,12 @@ export function startApp(): void {
   }
 
   function addSfx(id: Clip["sfxId"], name: string, audioSrc?: string, audioDuration?: number, customSfxId?: string): void {
-    const track = project.tracks.find((item) => item.kind === "sfx");
-    if (!track) return;
+    const track = targetTrack("sfx");
+    if (track.locked) {
+      toast("Unlock the track to add clips");
+      return;
+    }
+    pushHistory();
     const clip = makeClip({
       name,
       start: time,
@@ -329,13 +536,18 @@ export function startApp(): void {
     });
     track.clips.push(clip);
     selectedClipId = clip.id;
+    selectedTrackId = track.id;
     markDirty();
     renderAll();
   }
 
   function addSoundtrackClip(item: SoundtrackItem, start = time): void {
-    const track = project.tracks.find((entry) => entry.kind === "voice");
-    if (!track) return;
+    const track = targetTrack("voice");
+    if (track.locked) {
+      toast("Unlock the track to add clips");
+      return;
+    }
+    pushHistory();
     const clip = makeClip({
       name: item.name,
       start,
@@ -347,6 +559,33 @@ export function startApp(): void {
     });
     track.clips.push(clip);
     selectedClipId = clip.id;
+    selectedTrackId = track.id;
+    markDirty();
+    renderAll();
+  }
+
+  function placeAssetAt(asset: Asset, x?: number, y?: number): void {
+    const kind = asset.kind === "pose" || asset.kind === "mouth" ? "character" : "prop";
+    const track = targetTrack(kind);
+    if (track.locked) {
+      toast("Unlock the track to add clips");
+      return;
+    }
+    pushHistory();
+    const clip = makeClip({
+      name: asset.name,
+      start: time,
+      duration: 2.4,
+      assetId: asset.id,
+      transform: defaultTransform(project, {
+        x: x ?? project.width / 2,
+        y: y ?? project.height / 2 + (kind === "character" ? 40 : 0),
+        scale: asset.kind === "photo" ? 0.45 : asset.kind === "pose" ? 1 : 0.8,
+      }),
+    });
+    track.clips.push(clip);
+    selectedClipId = clip.id;
+    selectedTrackId = track.id;
     markDirty();
     renderAll();
   }
@@ -354,23 +593,7 @@ export function startApp(): void {
   function placeSelectedAsset(): void {
     const asset = project.assets.find((item) => item.id === selectedAssetId);
     if (!asset) return;
-    const kind = asset.kind === "pose" || asset.kind === "mouth" ? "character" : "prop";
-    const track = project.tracks.find((item) => item.kind === kind);
-    if (!track) return;
-    const clip = makeClip({
-      name: asset.name,
-      start: time,
-      duration: 2.4,
-      assetId: asset.id,
-      transform: defaultTransform(project, {
-        y: project.height / 2 + (kind === "character" ? 40 : 0),
-        scale: asset.kind === "photo" ? 0.45 : asset.kind === "pose" ? 1 : 0.8,
-      }),
-    });
-    track.clips.push(clip);
-    selectedClipId = clip.id;
-    markDirty();
-    renderAll();
+    placeAssetAt(asset);
   }
 
   function renderInspector(): void {
@@ -380,6 +603,9 @@ export function startApp(): void {
     if (!hit) return;
     input("clipName").value = hit.clip.name;
     $("textFields").hidden = hit.track.kind !== "text";
+    const visual = hit.track.kind === "character" || hit.track.kind === "prop" || hit.track.kind === "text";
+    $("itemResetRow").hidden = !visual;
+    $("resetCamLevel").hidden = hit.track.kind !== "camera";
     if (hit.track.kind === "text") {
       input("clipText").value = hit.clip.text ?? "";
       select("clipTextStyle").value = hit.clip.textStyle ?? "comic";
@@ -388,24 +614,68 @@ export function startApp(): void {
     $("interpSnap").classList.toggle("active", currentInterp === "snap");
     const list = $("keyframeList");
     list.innerHTML = "";
-    const keys =
-      hit.track.kind === "camera"
-        ? (hit.clip.cameraKeyframes ?? []).map((key) => ({ t: key.t, interp: key.interp }))
-        : hit.clip.keyframes.map((key) => ({ t: key.t, interp: key.interp }));
-    for (const key of keys) {
+    for (const key of clipKeys(hit.track, hit.clip)) {
       const row = document.createElement("div");
       row.className = "key-row";
       row.innerHTML = `<span>${(hit.clip.start + key.t).toFixed(2)}s · ${key.interp === "snap" ? "Snap" : "Glide"}</span>`;
       const jump = document.createElement("button");
       jump.type = "button";
       jump.textContent = "Jump";
+      jump.dataset.testid = "jump-keyframe";
       jump.addEventListener("click", () => {
         time = hit.clip.start + key.t;
         renderAll();
       });
-      row.append(jump);
+      const del = document.createElement("button");
+      del.type = "button";
+      del.textContent = "Delete";
+      del.dataset.testid = "delete-listed-keyframe";
+      del.addEventListener("click", () => deleteKeyframeAt(hit.clip.start + key.t));
+      row.append(jump, del);
+      if (hit.track.kind === "camera") {
+        const glide = document.createElement("button");
+        glide.type = "button";
+        glide.textContent = "Smooth Glide";
+        glide.addEventListener("click", () => {
+          time = hit.clip.start + key.t;
+          currentInterp = "smooth";
+          applyInterpToNearbyKey();
+        });
+        const snap = document.createElement("button");
+        snap.type = "button";
+        snap.textContent = "Instant Snap";
+        snap.addEventListener("click", () => {
+          time = hit.clip.start + key.t;
+          currentInterp = "snap";
+          applyInterpToNearbyKey();
+        });
+        const level = document.createElement("button");
+        level.type = "button";
+        level.textContent = "Reset Level (0°)";
+        level.dataset.testid = "reset-level-key";
+        level.addEventListener("click", () => {
+          time = hit.clip.start + key.t;
+          resetCameraLevel();
+        });
+        row.append(glide, snap, level);
+      }
       list.append(row);
     }
+  }
+
+  function drawPadlock(ctx: CanvasRenderingContext2D, x: number, y: number, locked: boolean, color: string): void {
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = 1.7;
+    ctx.beginPath();
+    ctx.roundRect(x, y + 6, 12, 9, 2);
+    ctx.stroke();
+    ctx.beginPath();
+    if (locked) ctx.arc(x + 6, y + 6, 4, Math.PI, 0);
+    else ctx.arc(x + 8.2, y + 6, 4, Math.PI * 1.05, Math.PI * 0.1, true);
+    ctx.stroke();
+    ctx.restore();
   }
 
   function clipColor(track: Track, selected: boolean): string {
@@ -417,6 +687,13 @@ export function startApp(): void {
     return "#5b8def";
   }
 
+  function timelineColors(): { bg: string; alt: string; header: string; label: string; ink: string } {
+    const dark = document.documentElement.dataset.theme === "dark";
+    return dark
+      ? { bg: "#15202b", alt: "#1b2836", header: "#0c1724", label: "#d5e4f2", ink: "#e8eef5" }
+      : { bg: "#ffffff", alt: "#eef3f8", header: "#17324d", label: "#334155", ink: "#1b2430" };
+  }
+
   function renderTimeline(): void {
     const tracks = project.tracks;
     const width = Math.max(900, LABEL_W + duration() * pxPerSec + 80);
@@ -425,9 +702,10 @@ export function startApp(): void {
     timeline.height = height;
     const ctx = timeline.getContext("2d");
     if (!ctx) return;
-    ctx.fillStyle = "#f7fafc";
+    const colors = timelineColors();
+    ctx.fillStyle = colors.bg;
     ctx.fillRect(0, 0, width, height);
-    ctx.fillStyle = "#17324d";
+    ctx.fillStyle = colors.header;
     ctx.fillRect(0, 0, width, HEADER_H);
     ctx.fillStyle = "#fff";
     ctx.font = "12px Segoe UI, sans-serif";
@@ -442,10 +720,16 @@ export function startApp(): void {
     }
     tracks.forEach((track, index) => {
       const y = HEADER_H + index * ROW_H;
-      ctx.fillStyle = index % 2 ? "#eef3f8" : "#ffffff";
+      ctx.fillStyle = index % 2 ? colors.alt : colors.bg;
       ctx.fillRect(0, y, width, ROW_H);
-      ctx.fillStyle = "#334155";
-      ctx.fillText(track.name, 8, y + 24);
+      ctx.fillStyle = colors.label;
+      drawPadlock(ctx, 8, y + 12, Boolean(track.locked), colors.label);
+      ctx.font = "12px Segoe UI, sans-serif";
+      ctx.fillText(track.name, 28, y + 24, LABEL_W - 54);
+      if (track.kind !== "camera") {
+        ctx.fillStyle = colors.ink;
+        ctx.fillText(canAddTrack(project, track.kind) || tracksOfKind(project, track.kind).length > 1 ? "▾" : "+", LABEL_W - 22, y + 25);
+      }
       for (const clip of track.clips) {
         const x = LABEL_W + clip.start * pxPerSec;
         const w = Math.max(16, clip.duration * pxPerSec);
@@ -466,13 +750,7 @@ export function startApp(): void {
         }
         ctx.fillStyle = "#fff";
         ctx.fillText(clip.name, x + 10, y + 24, w - 18);
-        const marks =
-          track.kind === "camera"
-            ? clip.cameraKeyframes ?? []
-            : track.kind === "character" || track.kind === "prop" || track.kind === "text"
-              ? clip.keyframes
-              : [];
-        for (const key of marks) {
+        for (const key of clipKeys(track, clip)) {
           const kx = x + key.t * pxPerSec;
           ctx.fillStyle = "#ffe08a";
           ctx.beginPath();
@@ -489,7 +767,28 @@ export function startApp(): void {
           ctx.fillRect(x + w - 6, y + 8, 6, ROW_H - 16);
         }
       }
+      for (const seam of adjacentSeams(track)) {
+        const sx = LABEL_W + seam.time * pxPerSec;
+        ctx.fillStyle = seam.left.transitionOut === "cut" || !seam.left.transitionOut ? "#f0b429" : "#1f6feb";
+        ctx.beginPath();
+        ctx.arc(sx, y + ROW_H / 2, 8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#17324d";
+        ctx.font = "10px Segoe UI, sans-serif";
+        ctx.fillText("↔", sx - 6, y + ROW_H / 2 + 3);
+      }
     });
+    if (snapLine) {
+      ctx.save();
+      ctx.setLineDash([4, 5]);
+      ctx.strokeStyle = snapLine.end ? "#e23b3b" : "#3d8bfd";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(snapLine.x, 0);
+      ctx.lineTo(snapLine.x, height);
+      ctx.stroke();
+      ctx.restore();
+    }
     const playX = LABEL_W + time * pxPerSec;
     ctx.strokeStyle = "#e23b3b";
     ctx.lineWidth = 3;
@@ -509,27 +808,30 @@ export function startApp(): void {
   function fitStage(): void {
     const frame = $("stageFrame");
     const rect = frame.getBoundingClientRect();
-    const availW = Math.max(80, rect.width - 16);
-    const availH = Math.max(80, rect.height - 16);
+    if (rect.width < 8 || rect.height < 8) return;
+    const availW = Math.max(80, rect.width - 8);
+    const availH = Math.max(80, rect.height - 8);
     const scale = Math.min(availW / project.width, availH / project.height);
-    stage.style.width = `${Math.floor(project.width * scale)}px`;
-    stage.style.height = `${Math.floor(project.height * scale)}px`;
+    stage.style.width = `${Math.max(40, Math.floor(project.width * scale))}px`;
+    stage.style.height = `${Math.max(40, Math.floor(project.height * scale))}px`;
   }
 
   function renderStage(): void {
-    renderProject(stage, project, time, selectedClipId, cameraMode);
     fitStage();
+    renderProject(stage, project, time, selectedClipId, cameraMode);
     $("timeLabel").textContent = formatTime(time);
     $("btnPlayPause").textContent = playing ? "Pause" : "Play";
   }
 
   function renderAll(): void {
+    if (view !== "editor") return;
     renderLibrary();
     renderSfx();
     renderSoundtrack();
     renderInspector();
     renderTimeline();
     renderStage();
+    updateUndoButtons();
   }
 
   function stopLiveAudio(): void {
@@ -557,17 +859,34 @@ export function startApp(): void {
           setAudioBuffer(clip.audioSrc, buffer);
           const source = audioCtx.createBufferSource();
           source.buffer = buffer;
-          source.connect(audioCtx.destination);
+          const gain = audioCtx.createGain();
+          source.connect(gain).connect(audioCtx.destination);
           const delay = when < 0 ? -when : 0;
+          const startAt = audioCtx.currentTime + Math.max(0, when);
           source.start(
-            audioCtx.currentTime + Math.max(0, when),
+            startAt,
             (clip.audioOffset ?? 0) + delay,
             Math.max(0.02, clip.duration - delay),
           );
+          const remain = Math.max(0.02, clip.duration - delay);
+          const steps = Math.max(4, Math.ceil(remain * 24));
+          for (let i = 0; i <= steps; i += 1) {
+            const local = delay + (i / steps) * remain;
+            gain.gain.setValueAtTime(clipAudioGain(track, clip, clip.start + local), startAt + (i / steps) * remain);
+          }
           liveSources.push(source);
         }
       }
     }
+  }
+
+  function keepPlayheadVisible(): void {
+    const scroll = $("timelineScroll");
+    const playX = LABEL_W + time * pxPerSec;
+    const left = scroll.scrollLeft;
+    const right = left + scroll.clientWidth;
+    if (playX < left + 48) scroll.scrollLeft = Math.max(0, playX - 80);
+    if (playX > right - 48) scroll.scrollLeft = playX - scroll.clientWidth + 80;
   }
 
   function play(): void {
@@ -587,6 +906,7 @@ export function startApp(): void {
       }
       renderStage();
       renderTimeline();
+      keepPlayheadVisible();
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
@@ -599,7 +919,7 @@ export function startApp(): void {
     $("btnPlayPause").textContent = "Play";
   }
 
-  function canvasXY(event: PointerEvent): { x: number; y: number } {
+  function canvasXY(event: PointerEvent | WheelEvent | MouseEvent): { x: number; y: number } {
     const rect = timeline.getBoundingClientRect();
     return {
       x: ((event.clientX - rect.left) / rect.width) * timeline.width,
@@ -607,41 +927,117 @@ export function startApp(): void {
     };
   }
 
-  function timelineHit(event: PointerEvent): { clip: Clip | null; track: Track | null; edge: "" | "start" | "end" } {
+  function timelineHit(event: PointerEvent): { clip: Clip | null; track: Track | null; edge: "" | "start" | "end"; keyT: number | null } {
     const { x, y } = canvasXY(event);
-    if (y < HEADER_H) return { clip: null, track: null, edge: "" };
+    if (y < HEADER_H) return { clip: null, track: null, edge: "", keyT: null };
     const index = Math.floor((y - HEADER_H) / ROW_H);
     const track = project.tracks[index] ?? null;
-    if (!track) return { clip: null, track: null, edge: "" };
+    if (!track) return { clip: null, track: null, edge: "", keyT: null };
     for (const clip of [...track.clips].reverse()) {
       const cx = LABEL_W + clip.start * pxPerSec;
       const cw = Math.max(16, clip.duration * pxPerSec);
+      for (const key of clipKeys(track, clip)) {
+        const kx = cx + key.t * pxPerSec;
+        if (Math.abs(x - kx) <= 8 && y >= HEADER_H + index * ROW_H && y <= HEADER_H + (index + 1) * ROW_H) {
+          return { clip, track, edge: "", keyT: key.t };
+        }
+      }
       if (x >= cx && x <= cx + cw) {
         const edge = x - cx < HANDLE_W ? "start" : cx + cw - x < HANDLE_W ? "end" : "";
-        return { clip, track, edge };
+        return { clip, track, edge, keyT: null };
       }
     }
-    return { clip: null, track, edge: "" };
+    return { clip: null, track, edge: "", keyT: null };
   }
 
   function nearPlayhead(x: number): boolean {
     return Math.abs(x - (LABEL_W + time * pxPerSec)) <= PLAYHEAD_GRAB;
   }
 
+  function snapTargets(ignoreClipId?: string): { t: number; end: boolean }[] {
+    const targets: { t: number; end: boolean }[] = [{ t: time, end: false }, { t: duration(), end: true }];
+    for (const track of project.tracks) {
+      for (const clip of track.clips) {
+        if (clip.id === ignoreClipId) continue;
+        targets.push({ t: clip.start, end: false }, { t: clip.start + clip.duration, end: Math.abs(clip.start + clip.duration - duration()) < 1 / 48 });
+        for (const key of clipKeys(track, clip)) targets.push({ t: clip.start + key.t, end: false });
+      }
+    }
+    return targets;
+  }
+
+  function snapTime(value: number, ignoreClipId?: string): number {
+    const threshold = SNAP_PX / pxPerSec;
+    let best = value;
+    let bestDist = threshold;
+    snapLine = null;
+    for (const target of snapTargets(ignoreClipId)) {
+      const dist = Math.abs(value - target.t);
+      if (dist <= bestDist) {
+        best = target.t;
+        bestDist = dist;
+        snapLine = { x: LABEL_W + target.t * pxPerSec, end: target.end };
+      }
+    }
+    return best;
+  }
+
   function eraseSelected(): void {
     const hit = currentSelection();
     if (!hit) return;
+    if (hit.track.locked) {
+      toast("This track is locked");
+      return;
+    }
+    pushHistory();
     hit.track.clips = hit.track.clips.filter((clip) => clip.id !== hit.clip.id);
     selectedClipId = null;
     markDirty();
     renderAll();
   }
 
+  function deleteKeyframeAt(at = time): void {
+    const hit = currentSelection();
+    if (!hit) return;
+    const local = at - hit.clip.start;
+    pushHistory();
+    if (hit.track.kind === "camera") {
+      hit.clip.cameraKeyframes = (hit.clip.cameraKeyframes ?? []).filter((key) => Math.abs(key.t - local) > 1 / 48);
+    } else {
+      hit.clip.keyframes = hit.clip.keyframes.filter((key) => Math.abs(key.t - local) > 1 / 48);
+      if (hit.clip.keyframes.length === 0) {
+        hit.clip.keyframes = [{ t: 0, transform: cloneTransform(hit.clip.transform), interp: "smooth" }];
+      }
+    }
+    markDirty();
+    renderAll();
+  }
+
+  function jumpKeyframe(direction: -1 | 1): void {
+    const hit = currentSelection();
+    if (!hit) return;
+    const times = clipKeys(hit.track, hit.clip).map((key) => hit.clip.start + key.t).sort((a, b) => a - b);
+    if (times.length === 0) return;
+    if (direction < 0) {
+      const prev = [...times].reverse().find((value) => value < time - 1 / 48);
+      time = prev ?? times[0]!;
+    } else {
+      const next = times.find((value) => value > time + 1 / 48);
+      time = next ?? times[times.length - 1]!;
+    }
+    renderAll();
+  }
+
   function splitSelected(): void {
     const hit = currentSelection();
     if (!hit) return;
+    if (hit.track.locked) {
+      toast("This track is locked");
+      return;
+    }
     const clip = hit.clip;
     if (time <= clip.start + 1 / 24 || time >= clip.start + clip.duration - 1 / 24) return;
+    pushHistory();
     const local = time - clip.start;
     const right = structuredClone(clip);
     right.id = uid("clip");
@@ -666,10 +1062,45 @@ export function startApp(): void {
     renderAll();
   }
 
+  function resetCameraLevel(): void {
+    const camera = currentCamera();
+    camera.rotation = 0;
+    recordCamera(camera, true);
+  }
+
+  function resetCameraView(): void {
+    cameraMode = true;
+    $("btnCameraMode").classList.add("active");
+    recordCamera(defaultCamera(), true);
+  }
+
+  function resetItemRotation(): void {
+    const hit = currentSelection();
+    if (!hit) return;
+    pushHistory();
+    const next = cloneTransform(transformAt(hit.clip, time));
+    next.rotation = 0;
+    upsertTransformKeyframe(hit.clip, time, next, currentInterp);
+    markDirty();
+    renderAll();
+  }
+
+  function resetItemSize(): void {
+    const hit = currentSelection();
+    if (!hit) return;
+    pushHistory();
+    const next = cloneTransform(transformAt(hit.clip, time));
+    next.scale = 1;
+    upsertTransformKeyframe(hit.clip, time, next, currentInterp);
+    markDirty();
+    renderAll();
+  }
+
   function bindInspector(): void {
     input("clipName").addEventListener("change", () => {
       const hit = currentSelection();
       if (!hit) return;
+      pushHistory();
       hit.clip.name = input("clipName").value;
       markDirty();
       renderAll();
@@ -677,6 +1108,7 @@ export function startApp(): void {
     input("clipText").addEventListener("change", () => {
       const hit = currentSelection();
       if (!hit) return;
+      pushHistory();
       hit.clip.text = input("clipText").value;
       markDirty();
       renderAll();
@@ -684,6 +1116,7 @@ export function startApp(): void {
     select("clipTextStyle").addEventListener("change", () => {
       const hit = currentSelection();
       if (!hit) return;
+      pushHistory();
       hit.clip.textStyle = select("clipTextStyle").value as Clip["textStyle"];
       markDirty();
       renderAll();
@@ -696,27 +1129,17 @@ export function startApp(): void {
       currentInterp = "snap";
       applyInterpToNearbyKey();
     });
-    $("deleteKeyframe").addEventListener("click", () => {
-      const hit = currentSelection();
-      if (!hit) return;
-      const local = time - hit.clip.start;
-      if (hit.track.kind === "camera") {
-        hit.clip.cameraKeyframes = (hit.clip.cameraKeyframes ?? []).filter((key) => Math.abs(key.t - local) > 1 / 48);
-      } else {
-        hit.clip.keyframes = hit.clip.keyframes.filter((key) => Math.abs(key.t - local) > 1 / 48);
-        if (hit.clip.keyframes.length === 0) {
-          hit.clip.keyframes = [{ t: 0, transform: cloneTransform(hit.clip.transform), interp: "smooth" }];
-        }
-      }
-      markDirty();
-      renderAll();
-    });
+    $("deleteKeyframe").addEventListener("click", () => deleteKeyframeAt());
+    $("resetItemRotation").addEventListener("click", resetItemRotation);
+    $("resetItemSize").addEventListener("click", resetItemSize);
+    $("resetCamLevel").addEventListener("click", resetCameraLevel);
   }
 
   function applyInterpToNearbyKey(): void {
     const hit = currentSelection();
     if (!hit) return;
     const local = time - hit.clip.start;
+    pushHistory();
     if (hit.track.kind === "camera") {
       const key = (hit.clip.cameraKeyframes ?? []).find((item) => Math.abs(item.t - local) < 0.08);
       if (key) key.interp = currentInterp;
@@ -728,25 +1151,62 @@ export function startApp(): void {
     renderAll();
   }
 
+  function pointerAngle(a: { x: number; y: number }, b: { x: number; y: number }): number {
+    return (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI;
+  }
+
+  function beginPinch(): void {
+    const pts = [...pointers.values()];
+    pinchStart = Math.hypot(pts[0]!.x - pts[1]!.x, pts[0]!.y - pts[1]!.y);
+    pinchAngle = pointerAngle(pts[0]!, pts[1]!);
+    if (cameraMode) {
+      const camera = currentCamera();
+      pinchZoom = camera.zoom;
+      pinchCamRot = camera.rotation ?? 0;
+      stageDrag.mode = "camera";
+    } else {
+      const hit = currentSelection();
+      if (!hit) return;
+      const transform = transformAt(hit.clip, time);
+      pinchScale = transform.scale;
+      pinchRotation = transform.rotation;
+      stageDrag.orig = { ...transform };
+      stageDrag.mode = "move";
+    }
+    if (!stageDrag.historyPushed) {
+      pushHistory();
+      stageDrag.historyPushed = true;
+    }
+  }
+
   function bindStage(): void {
     stage.addEventListener("pointerdown", (event) => {
       stage.setPointerCapture(event.pointerId);
       pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-      if (cameraMode && pointers.size === 2) {
-        const pts = [...pointers.values()];
-        pinchStart = Math.hypot(pts[0]!.x - pts[1]!.x, pts[0]!.y - pts[1]!.y);
-        pinchZoom = currentCamera().zoom;
-        stageDrag.mode = "camera";
+      stageDrag.historyPushed = false;
+      if (pointers.size === 2) {
+        beginPinch();
         return;
       }
       const point = canvasPoint(stage, event);
       if (cameraMode) {
-        stageDrag.mode = "camera";
-        stageDrag.startX = point.x;
-        stageDrag.startY = point.y;
+        stageDrag.mode = modifierHeld(event, shortcuts.rotateModifier) ? "mod-rotate" : "camera";
+        stageDrag.startX = event.clientX;
+        stageDrag.startY = event.clientY;
         stageDrag.origCam = cloneCamera(currentCamera());
         stageDrag.moved = false;
         return;
+      }
+      if (selectedClipId && modifierHeld(event, shortcuts.rotateModifier)) {
+        const hit = currentSelection();
+        if (hit && (hit.track.kind === "character" || hit.track.kind === "prop" || hit.track.kind === "text")) {
+          stageDrag.mode = "mod-rotate";
+          stageDrag.orig = { ...transformAt(hit.clip, time) };
+          stageDrag.startX = event.clientX;
+          stageDrag.startY = event.clientY;
+          stageDrag.moved = false;
+          return;
+        }
       }
       if (selectedClipId) {
         const handle = hitTestHandle(project, time, selectedClipId, point.x, point.y);
@@ -768,6 +1228,7 @@ export function startApp(): void {
         return;
       }
       selectedClipId = hit.clip.id;
+      selectedTrackId = hit.track.id;
       stageDrag.mode = "move";
       stageDrag.orig = { ...transformAt(hit.clip, time) };
       stageDrag.startX = point.x;
@@ -777,20 +1238,62 @@ export function startApp(): void {
     });
     stage.addEventListener("pointermove", (event) => {
       if (pointers.has(event.pointerId)) pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-      if (cameraMode && pointers.size === 2 && pinchStart > 0) {
+      if (pointers.size === 2 && pinchStart > 0) {
         const pts = [...pointers.values()];
         const dist = Math.hypot(pts[0]!.x - pts[1]!.x, pts[0]!.y - pts[1]!.y);
-        const camera = currentCamera();
-        camera.zoom = clamp(pinchZoom * (dist / pinchStart), 0.4, 4);
-        recordCamera(camera);
+        const angle = pointerAngle(pts[0]!, pts[1]!);
+        const twist = angle - pinchAngle;
+        if (cameraMode) {
+          const camera = currentCamera();
+          camera.zoom = clamp(pinchZoom * (dist / pinchStart), CAM_ZOOM_MIN, CAM_ZOOM_MAX);
+          camera.rotation = pinchCamRot + twist;
+          const clip = ensureCameraClip();
+          upsertCameraKeyframe(clip, time, camera, currentInterp);
+          stageDrag.moved = true;
+          renderStage();
+          renderTimeline();
+          return;
+        }
+        const hit = currentSelection();
+        if (!hit) return;
+        const next = cloneTransform(stageDrag.orig);
+        next.scale = clamp(pinchScale * (dist / pinchStart), 0.12, 8);
+        next.rotation = pinchRotation + twist;
+        upsertTransformKeyframe(hit.clip, time, next, currentInterp);
+        stageDrag.moved = true;
+        renderStage();
+        renderTimeline();
         return;
       }
       if (!stageDrag.mode) return;
+      if (!stageDrag.historyPushed) {
+        pushHistory();
+        stageDrag.historyPushed = true;
+      }
+      if (stageDrag.mode === "mod-rotate") {
+        const dx = event.clientX - stageDrag.startX;
+        if (cameraMode) {
+          const camera = cloneCamera(stageDrag.origCam);
+          camera.rotation = (stageDrag.origCam.rotation ?? 0) + dx * 0.35;
+          const clip = ensureCameraClip();
+          upsertCameraKeyframe(clip, time, camera, currentInterp);
+        } else {
+          const hit = currentSelection();
+          if (!hit) return;
+          const next = cloneTransform(stageDrag.orig);
+          next.rotation = stageDrag.orig.rotation + dx * 0.35;
+          upsertTransformKeyframe(hit.clip, time, next, currentInterp);
+        }
+        stageDrag.moved = true;
+        renderStage();
+        renderTimeline();
+        return;
+      }
       const point = canvasPoint(stage, event);
       if (stageDrag.mode === "camera") {
         const camera = cloneCamera(stageDrag.origCam);
-        camera.panX = stageDrag.origCam.panX + (point.x - stageDrag.startX);
-        camera.panY = stageDrag.origCam.panY + (point.y - stageDrag.startY);
+        camera.panX = stageDrag.origCam.panX + (event.clientX - stageDrag.startX);
+        camera.panY = stageDrag.origCam.panY + (event.clientY - stageDrag.startY);
         stageDrag.moved = true;
         const clip = ensureCameraClip();
         upsertCameraKeyframe(clip, time, camera, currentInterp);
@@ -811,7 +1314,7 @@ export function startApp(): void {
       } else {
         const dist = Math.hypot(world.x - next.x, world.y - next.y);
         const origDist = Math.hypot(start.x - stageDrag.orig.x, start.y - stageDrag.orig.y) || 1;
-        next.scale = clamp(stageDrag.orig.scale * (dist / origDist), 0.12, 6);
+        next.scale = clamp(stageDrag.orig.scale * (dist / origDist), 0.12, 8);
       }
       stageDrag.moved = true;
       upsertTransformKeyframe(hit.clip, time, next, currentInterp);
@@ -821,31 +1324,154 @@ export function startApp(): void {
     const end = (event: PointerEvent) => {
       pointers.delete(event.pointerId);
       if (pointers.size < 2) pinchStart = 0;
-      if (stageDrag.mode === "camera" && stageDrag.moved) markDirty();
-      if (stageDrag.moved && stageDrag.mode !== "camera") markDirty();
+      if (stageDrag.moved) markDirty();
       stageDrag.mode = "";
       stageDrag.moved = false;
+      stageDrag.historyPushed = false;
     };
     stage.addEventListener("pointerup", end);
     stage.addEventListener("pointercancel", end);
     stage.addEventListener(
       "wheel",
       (event) => {
-        if (!cameraMode) return;
         event.preventDefault();
-        const camera = currentCamera();
-        camera.zoom = clamp(camera.zoom * (event.deltaY < 0 ? 1.08 : 0.92), 0.4, 4);
-        recordCamera(camera);
+        const factor = event.deltaY < 0 ? 1.08 : 0.92;
+        if (cameraMode) {
+          pushHistory();
+          const camera = currentCamera();
+          camera.zoom = clamp(camera.zoom * factor, CAM_ZOOM_MIN, CAM_ZOOM_MAX);
+          recordCamera(camera);
+          return;
+        }
+        const hit = currentSelection();
+        if (!hit || (hit.track.kind !== "character" && hit.track.kind !== "prop" && hit.track.kind !== "text")) return;
+        pushHistory();
+        const next = cloneTransform(transformAt(hit.clip, time));
+        next.scale = clamp(next.scale * factor, 0.12, 8);
+        upsertTransformKeyframe(hit.clip, time, next, currentInterp);
+        markDirty();
+        renderAll();
       },
       { passive: false },
     );
+    stage.addEventListener("dragover", (event) => event.preventDefault());
+    stage.addEventListener("drop", (event) => {
+      event.preventDefault();
+      const id = event.dataTransfer?.getData("text/asset-id");
+      const asset = project.assets.find((item) => item.id === id);
+      if (!asset) return;
+      const point = canvasPoint(stage, event);
+      const world = screenToWorld(project, time, point.x, point.y);
+      placeAssetAt(asset, world.x, world.y);
+    });
+  }
+
+  function trackIndexAt(y: number): number {
+    return Math.floor((y - HEADER_H) / ROW_H);
+  }
+
+  function openTrackMenu(track: Track, clientX: number, clientY: number): void {
+    const menu = $("trackMenu");
+    menu.innerHTML = "";
+    if (canAddTrack(project, track.kind)) {
+      const add = document.createElement("button");
+      add.type = "button";
+      add.textContent = `Add additional ${trackLabel(track.kind)}`;
+      add.dataset.testid = "add-track";
+      add.addEventListener("click", () => {
+        pushHistory();
+        const count = tracksOfKind(project, track.kind).length + 1;
+        const created = makeTrack(track.kind, count);
+        const lastIndex = project.tracks.map((item) => item.kind).lastIndexOf(track.kind);
+        project.tracks.splice(lastIndex + 1, 0, created);
+        selectedTrackId = created.id;
+        menu.classList.add("hidden");
+        markDirty();
+        renderAll();
+      });
+      menu.append(add);
+    }
+    if (tracksOfKind(project, track.kind).length > 1 && track.kind !== "camera") {
+      const del = document.createElement("button");
+      del.type = "button";
+      del.textContent = "Delete this track";
+      del.dataset.testid = "delete-track";
+      del.addEventListener("click", () => {
+        pushHistory();
+        project.tracks = project.tracks.filter((item) => item.id !== track.id);
+        if (selectedTrackId === track.id) selectedTrackId = firstTrack(project, track.kind)?.id ?? null;
+        menu.classList.add("hidden");
+        markDirty();
+        renderAll();
+      });
+      menu.append(del);
+    }
+    if (!menu.childElementCount) return;
+    menu.style.left = `${clientX}px`;
+    menu.style.top = `${clientY}px`;
+    menu.classList.remove("hidden");
+  }
+
+  function openTransitionPopover(clip: Clip, clientX: number, clientY: number): void {
+    transitionClipId = clip.id;
+    const pop = $("transitionPopover");
+    pop.style.left = `${clientX}px`;
+    pop.style.top = `${clientY}px`;
+    pop.classList.remove("hidden");
+  }
+
+  function startEdgeScroll(clientX: number): void {
+    const scroll = $("timelineScroll");
+    const rect = scroll.getBoundingClientRect();
+    const edge = 48;
+    if (clientX > rect.right - edge) playheadEdgeDir = Math.min(18, (clientX - (rect.right - edge)) * 0.4);
+    else if (clientX < rect.left + edge) playheadEdgeDir = -Math.min(18, (rect.left + edge - clientX) * 0.4);
+    else playheadEdgeDir = 0;
+    if (playheadEdgeDir !== 0 && !autoScrollRaf) {
+      const tick = () => {
+        if (playheadEdgeDir === 0) {
+          autoScrollRaf = 0;
+          return;
+        }
+        scroll.scrollLeft += playheadEdgeDir;
+        autoScrollRaf = requestAnimationFrame(tick);
+      };
+      autoScrollRaf = requestAnimationFrame(tick);
+    }
   }
 
   function bindTimeline(): void {
     timeline.style.touchAction = "none";
     timeline.addEventListener("pointerdown", (event) => {
+      $("transitionPopover").classList.add("hidden");
+      $("trackMenu").classList.add("hidden");
       timeline.setPointerCapture(event.pointerId);
       const { x, y } = canvasXY(event);
+      if (y >= HEADER_H) {
+        const index = trackIndexAt(y);
+        const track = project.tracks[index];
+        if (track && x < 28) {
+          pushHistory();
+          track.locked = !track.locked;
+          markDirty();
+          renderAll();
+          return;
+        }
+        if (track && track.kind !== "camera" && x > LABEL_W - 36 && x < LABEL_W + 4) {
+          openTrackMenu(track, event.clientX, event.clientY);
+          return;
+        }
+        if (track) {
+          for (const seam of adjacentSeams(track)) {
+            const sx = LABEL_W + seam.time * pxPerSec;
+            const sy = HEADER_H + index * ROW_H + ROW_H / 2;
+            if (Math.hypot(x - sx, y - sy) <= 12) {
+              openTransitionPopover(seam.left, event.clientX, event.clientY);
+              return;
+            }
+          }
+        }
+      }
       if (y < HEADER_H || nearPlayhead(x) || x < LABEL_W) {
         timelineDrag.mode = "scrub";
         timelineDrag.moved = false;
@@ -855,11 +1481,23 @@ export function startApp(): void {
         return;
       }
       const hit = timelineHit(event);
-      if (hit.clip) {
+      if (hit.clip && hit.track) {
         selectedClipId = hit.clip.id;
-        if (hit.track?.kind === "camera") {
+        selectedTrackId = hit.track.id;
+        if (hit.track.kind === "camera") {
           cameraMode = true;
           $("btnCameraMode").classList.add("active");
+        }
+        if (hit.keyT != null) {
+          timelineDrag.mode = "key";
+          timelineDrag.clipId = hit.clip.id;
+          timelineDrag.origKeyT = hit.keyT;
+          timelineDrag.startX = event.clientX;
+          timelineDrag.moved = false;
+          timelineDrag.historyPushed = false;
+          time = hit.clip.start + hit.keyT;
+          renderAll();
+          return;
         }
         timelineDrag.clipId = hit.clip.id;
         timelineDrag.mode = hit.edge || "move";
@@ -868,15 +1506,18 @@ export function startApp(): void {
         timelineDrag.origDuration = hit.clip.duration;
         timelineDrag.origOffset = hit.clip.audioOffset ?? 0;
         timelineDrag.moved = false;
+        timelineDrag.historyPushed = false;
         renderAll();
         return;
       }
       selectedClipId = null;
+      if (hit.track) selectedTrackId = hit.track.id;
       renderAll();
     });
     timeline.addEventListener("pointermove", (event) => {
       if (!timelineDrag.mode) return;
       if (timelineDrag.mode === "scrub") {
+        startEdgeScroll(event.clientX);
         const { x } = canvasXY(event);
         time = clamp((x - LABEL_W) / pxPerSec, 0, duration());
         renderStage();
@@ -886,11 +1527,18 @@ export function startApp(): void {
       }
       const hit = selectedClipId ? findClip(project, selectedClipId) : null;
       if (!hit) return;
+      if (timelineDrag.mode !== "key" && hit.track.locked) return;
+      if (!timelineDrag.historyPushed) {
+        pushHistory();
+        timelineDrag.historyPushed = true;
+      }
       const dx = (event.clientX - timelineDrag.startX) / pxPerSec;
       if (Math.abs(event.clientX - timelineDrag.startX) > 3) timelineDrag.moved = true;
-      if (timelineDrag.mode === "move") hit.clip.start = Math.max(0, timelineDrag.origStart + dx);
+      if (timelineDrag.mode === "move") {
+        hit.clip.start = Math.max(0, snapTime(timelineDrag.origStart + dx, hit.clip.id));
+      }
       if (timelineDrag.mode === "start") {
-        const next = clamp(timelineDrag.origStart + dx, 0, timelineDrag.origStart + timelineDrag.origDuration - 1 / 24);
+        const next = clamp(snapTime(timelineDrag.origStart + dx, hit.clip.id), 0, timelineDrag.origStart + timelineDrag.origDuration - 1 / 24);
         const delta = next - timelineDrag.origStart;
         hit.clip.duration = timelineDrag.origDuration - delta;
         hit.clip.start = next;
@@ -900,15 +1548,34 @@ export function startApp(): void {
         const maxDur = hit.clip.audioDuration
           ? Math.max(1 / 24, hit.clip.audioDuration - (hit.clip.audioOffset ?? 0))
           : 60;
-        hit.clip.duration = clamp(timelineDrag.origDuration + dx, 1 / 24, maxDur);
+        const end = snapTime(timelineDrag.origStart + timelineDrag.origDuration + dx, hit.clip.id);
+        hit.clip.duration = clamp(end - hit.clip.start, 1 / 24, maxDur);
+      }
+      if (timelineDrag.mode === "key") {
+        const nextLocal = clamp(snapTime(hit.clip.start + timelineDrag.origKeyT + dx, hit.clip.id) - hit.clip.start, 0, hit.clip.duration);
+        if (hit.track.kind === "camera") {
+          const key = (hit.clip.cameraKeyframes ?? []).find((item) => Math.abs(item.t - timelineDrag.origKeyT) < 1 / 48);
+          if (key) key.t = nextLocal;
+          hit.clip.cameraKeyframes?.sort((a, b) => a.t - b.t);
+        } else {
+          const key = hit.clip.keyframes.find((item) => Math.abs(item.t - timelineDrag.origKeyT) < 1 / 48);
+          if (key) key.t = nextLocal;
+          hit.clip.keyframes.sort((a, b) => a.t - b.t);
+        }
+        timelineDrag.origKeyT = nextLocal;
+        timelineDrag.startX = event.clientX;
       }
       renderTimeline();
       renderStage();
     });
     const end = () => {
+      playheadEdgeDir = 0;
+      snapLine = null;
       if (timelineDrag.moved && timelineDrag.mode !== "scrub") markDirty();
       timelineDrag.mode = "";
       timelineDrag.moved = false;
+      timelineDrag.historyPushed = false;
+      renderTimeline();
     };
     timeline.addEventListener("pointerup", end);
     timeline.addEventListener("pointercancel", end);
@@ -922,6 +1589,16 @@ export function startApp(): void {
       const x = ((event.clientX - rect.left) / rect.width) * timeline.width;
       addSoundtrackClip(item, clamp((x - LABEL_W) / pxPerSec, 0, duration()));
     });
+    $("timelineScroll").addEventListener(
+      "wheel",
+      (event) => {
+        if (modifierHeld(event, shortcuts.timelineScrollModifier) || Math.abs(event.deltaX) > Math.abs(event.deltaY)) {
+          event.preventDefault();
+          $("timelineScroll").scrollLeft += event.deltaX || event.deltaY;
+        }
+      },
+      { passive: false },
+    );
   }
 
   function openStudio(asset?: Asset): void {
@@ -931,25 +1608,71 @@ export function startApp(): void {
     document.querySelectorAll(".tab-panel").forEach((el) => el.classList.remove("active"));
     document.querySelector('.tab-panel[data-panel="draw"]')?.classList.add("active");
     if (asset) {
-      void pad.loadFromSrc(asset.src);
+      void pad.loadFromSrc(asset.src, asset.mouthRig ? { region: asset.mouthRig.region, shapes: asset.mouthRig.shapes } : null);
       editingAssetId = asset.id;
       input("saveName").value = asset.name;
-      studioMouths = asset.mouthRig?.shapes.map((shape) => ({ ...shape })) ?? [];
-      if (asset.mouthRig) pad.mouthRegion = { ...asset.mouthRig.region };
     }
+    syncStudioChrome();
     renderMouthThumbs();
     renderLibrary();
+  }
+
+  function syncStudioChrome(): void {
+    const tool = pad.currentTool;
+    $("toolPen").classList.toggle("active", tool === "pen");
+    $("toolEraser").classList.toggle("active", tool === "eraser");
+    $("toolFill").classList.toggle("active", tool === "fill");
+    $("toolMouth").classList.toggle("active", tool === "lasso");
+    button("drawUndo").disabled = !pad.canUndo;
+    button("drawRedo").disabled = !pad.canRedo;
+    $("saveMouthShape").textContent =
+      pad.editingMouthIndex >= 0 ? `Update Mouth #${pad.editingMouthIndex + 1}` : "+";
   }
 
   function renderMouthThumbs(): void {
     const box = $("mouthThumbs");
     box.innerHTML = "";
-    studioMouths.forEach((shape, index) => {
+    pad.mouthShapes.forEach((shape, index) => {
+      const thumb = document.createElement("div");
+      const editing = index === pad.editingMouthIndex;
+      thumb.className = `mouth-thumb${index === pad.activeMouthIndex ? " active" : ""}${editing ? " editing" : ""}`;
+      thumb.dataset.testid = `mouth-thumb-${index}`;
       const img = document.createElement("img");
       img.src = shape.src;
       img.alt = shape.name;
       img.title = `Mouth ${index + 1}`;
-      box.append(img);
+      const meta = document.createElement("div");
+      meta.className = "mouth-card-meta";
+      const label = document.createElement("strong");
+      label.textContent = editing ? `Editing Mouth #${index + 1}` : `Mouth #${index + 1}`;
+      const actions = document.createElement("div");
+      actions.className = "mouth-card-actions";
+      const edit = document.createElement("button");
+      edit.type = "button";
+      edit.textContent = "Edit";
+      edit.title = `Edit mouth shape ${index + 1}`;
+      edit.dataset.testid = `mouth-edit-${index}`;
+      edit.addEventListener("click", (event) => {
+        event.stopPropagation();
+        void pad.editMouthShape(index);
+      });
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "mouth-delete";
+      del.textContent = "Delete ×";
+      del.title = "Delete mouth shape";
+      del.dataset.testid = `mouth-delete-${index}`;
+      del.addEventListener("click", (event) => {
+        event.stopPropagation();
+        pad.deleteMouthShape(index);
+      });
+      actions.append(edit, del);
+      meta.append(label, actions);
+      thumb.append(img, meta);
+      thumb.addEventListener("click", () => {
+        void pad.editMouthShape(index);
+      });
+      box.append(thumb);
     });
   }
 
@@ -967,40 +1690,36 @@ export function startApp(): void {
       });
       swatches.append(swatch);
     });
+    pad.onChange = () => {
+      syncStudioChrome();
+      renderMouthThumbs();
+    };
     $("toolPen").addEventListener("click", () => {
       pad.setTool("pen");
-      $("toolPen").classList.add("active");
-      $("toolEraser").classList.remove("active");
-      $("toolMouth").classList.remove("active");
     });
     $("toolEraser").addEventListener("click", () => {
       pad.setTool("eraser");
-      $("toolEraser").classList.add("active");
-      $("toolPen").classList.remove("active");
-      $("toolMouth").classList.remove("active");
+    });
+    $("toolFill").addEventListener("click", () => {
+      pad.setTool("fill");
     });
     $("toolMouth").addEventListener("click", () => {
       pad.setTool("lasso");
-      $("toolMouth").classList.add("active");
-      $("toolPen").classList.remove("active");
-      $("toolEraser").classList.remove("active");
     });
-    $("penSizes").querySelectorAll("button").forEach((button) => {
-      button.addEventListener("click", () => {
-        pad.size = Number((button as HTMLButtonElement).dataset.size);
+    $("penSizes").querySelectorAll("button").forEach((item) => {
+      item.addEventListener("click", () => {
+        pad.size = Number((item as HTMLButtonElement).dataset.size);
         $("penSizes").querySelectorAll("button").forEach((el) => el.classList.remove("active"));
-        button.classList.add("active");
+        item.classList.add("active");
         pad.setTool("pen");
       });
     });
-    $("eraserSizes").querySelectorAll("button").forEach((button) => {
-      button.addEventListener("click", () => {
-        pad.size = Number((button as HTMLButtonElement).dataset.size);
+    $("eraserSizes").querySelectorAll("button").forEach((item) => {
+      item.addEventListener("click", () => {
+        pad.size = Number((item as HTMLButtonElement).dataset.size);
         $("eraserSizes").querySelectorAll("button").forEach((el) => el.classList.remove("active"));
-        button.classList.add("active");
+        item.classList.add("active");
         pad.setTool("eraser");
-        $("toolEraser").classList.add("active");
-        $("toolPen").classList.remove("active");
       });
     });
     $("drawUndo").addEventListener("click", () => pad.undo());
@@ -1010,10 +1729,7 @@ export function startApp(): void {
       pad.setOnion(pad.lastSavedSrc, input("onionToggle").checked);
     });
     $("saveMouthShape").addEventListener("click", () => {
-      if (!pad.mouthRegion) return;
-      const src = pad.extractRegion(pad.mouthRegion);
-      studioMouths.push({ id: uid("mouth"), name: `Mouth ${studioMouths.length + 1}`, src });
-      renderMouthThumbs();
+      pad.saveMouthShape();
     });
     $("addMouthShape").addEventListener("click", () => {
       pad.clearMouthZone();
@@ -1023,9 +1739,10 @@ export function startApp(): void {
       const name = input("saveName").value.trim() || (kind === "pose" ? "Custom Pose" : "Custom Prop");
       const src = pad.toDataUrl();
       const mouthRig =
-        studioMouths.length > 0 && pad.mouthRegion
-          ? { region: { ...pad.mouthRegion }, bodySrc: pad.bodyWithoutMouth(), shapes: studioMouths.map((shape) => ({ ...shape })) }
+        pad.mouthShapes.length > 0 && pad.mouthRegion
+          ? { region: { ...pad.mouthRegion }, bodySrc: pad.bodyWithoutMouth(), shapes: pad.mouthShapes.map((shape) => ({ ...shape })) }
           : undefined;
+      pushHistory();
       if (overwrite && editingAssetId) {
         const asset = project.assets.find((item) => item.id === editingAssetId);
         if (asset) {
@@ -1066,6 +1783,7 @@ export function startApp(): void {
     });
     input("libraryWiggle").addEventListener("change", async () => {
       const on = input("libraryWiggle").checked;
+      pushHistory();
       for (const asset of project.assets) {
         if (asset.kind !== "pose") continue;
         asset.frames = on ? await makeWiggleFrames(asset.src) : undefined;
@@ -1089,7 +1807,7 @@ export function startApp(): void {
           if (event.data.size) recordedChunks.push(event.data);
         };
         recorder.start();
-        ($("btnStopRecord") as HTMLButtonElement).disabled = false;
+        button("btnStopRecord").disabled = false;
       } catch {
         $("micStatus").textContent = "Mic permission needed";
       }
@@ -1105,6 +1823,7 @@ export function startApp(): void {
       const src = await readFileAsDataUrl(new File([blob], "voice.webm", { type: blob.type }));
       const buffer = await decodeAudio(audioCtx, src);
       setAudioBuffer(src, buffer);
+      pushHistory();
       const item: SoundtrackItem = {
         id: uid("snd"),
         name: input("soundtrackName").value.trim() || `Voice ${project.soundtrack.length + 1}`,
@@ -1115,7 +1834,7 @@ export function startApp(): void {
       project.soundtrack.push(item);
       $("micStatus").textContent = "Mic idle";
       ($("micMeter") as HTMLElement).style.width = "0";
-      ($("btnStopRecord") as HTMLButtonElement).disabled = true;
+      button("btnStopRecord").disabled = true;
       markDirty();
       renderSoundtrack();
     });
@@ -1125,6 +1844,7 @@ export function startApp(): void {
       const src = await readFileAsDataUrl(file);
       const buffer = await decodeAudio(audioCtx, src);
       setAudioBuffer(src, buffer);
+      pushHistory();
       project.soundtrack.push({
         id: uid("snd"),
         name: file.name,
@@ -1141,6 +1861,7 @@ export function startApp(): void {
       const src = await readFileAsDataUrl(file);
       const buffer = await decodeAudio(audioCtx, src);
       setAudioBuffer(src, buffer);
+      pushHistory();
       const item: CustomSfx = { id: uid("sfx"), name: file.name, src, duration: buffer.duration };
       project.customSfx.push(item);
       markDirty();
@@ -1150,6 +1871,7 @@ export function startApp(): void {
       const file = input("photoUpload").files?.[0];
       if (!file) return;
       const src = await readFileAsDataUrl(file);
+      pushHistory();
       const asset: Asset = { id: uid("photo"), name: file.name, kind: "photo", src };
       project.assets.push(asset);
       selectedAssetId = asset.id;
@@ -1161,6 +1883,267 @@ export function startApp(): void {
       markDirty();
       renderStage();
     });
+  }
+
+  function shortcutRows(): { key: keyof ShortcutMap; label: string }[] {
+    return [
+      { key: "playPause", label: "Play / Pause" },
+      { key: "undo", label: "Undo" },
+      { key: "redo", label: "Redo" },
+      { key: "rotateModifier", label: "Camera / Item Rotate modifier" },
+      { key: "prevKeyframe", label: "Prev Keyframe" },
+      { key: "nextKeyframe", label: "Next Keyframe" },
+      { key: "timelineScrollModifier", label: "Timeline Horizontal Scroll modifier" },
+      { key: "deleteClip", label: "Delete Clip" },
+      { key: "eraseKeyframe", label: "Erase Keyframe" },
+    ];
+  }
+
+  function renderShortcuts(): void {
+    const list = $("shortcutList");
+    list.innerHTML = "";
+    for (const row of shortcutRows()) {
+      const wrap = document.createElement("div");
+      wrap.className = "shortcut-row";
+      wrap.innerHTML = `<span>${row.label}</span>`;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.dataset.testid = `shortcut-${row.key}`;
+      const value = shortcuts[row.key];
+      btn.textContent = capturingShortcut === row.key ? "Press a key…" : formatShortcut(String(value));
+      btn.addEventListener("click", () => {
+        if (row.key === "rotateModifier" || row.key === "timelineScrollModifier") {
+          const order: RotateModifier[] = ["Shift", "Control", "Alt"];
+          const current = shortcuts[row.key];
+          shortcuts[row.key] = order[(order.indexOf(current) + 1) % order.length]!;
+          saveShortcuts(shortcuts);
+          renderShortcuts();
+          return;
+        }
+        capturingShortcut = row.key;
+        renderShortcuts();
+      });
+      wrap.append(btn);
+      list.append(wrap);
+    }
+  }
+
+  function openSettings(): void {
+    $("fileMenu").classList.add("hidden");
+    input("themeToggle").checked = theme === "dark";
+    $("settingsModal").classList.remove("hidden");
+    renderShortcuts();
+  }
+
+  function applySplit(height: number): void {
+    const next = clamp(height, 120, Math.max(160, window.innerHeight - 220));
+    document.documentElement.style.setProperty("--timeline-h", `${next}px`);
+    saveSplitHeight(next);
+    requestAnimationFrame(() => renderStage());
+  }
+
+  function bindSplit(): void {
+    const stored = loadSplitHeight();
+    if (stored) applySplit(stored);
+    else if (window.innerWidth >= 1100 && window.innerHeight <= 820) applySplit(210);
+    const bar = $("splitBar");
+    const handle = $("splitHandle");
+    const startDrag = (event: PointerEvent) => {
+      event.preventDefault();
+      bar.setPointerCapture(event.pointerId);
+      handle.setPointerCapture(event.pointerId);
+      const startY = event.clientY;
+      const startH = $("app").querySelector(".timeline-panel")!.getBoundingClientRect().height;
+      const move = (ev: PointerEvent) => {
+        applySplit(startH - (ev.clientY - startY));
+      };
+      const up = () => {
+        bar.removeEventListener("pointermove", move);
+        handle.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+      };
+      bar.addEventListener("pointermove", move);
+      handle.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+    };
+    bar.addEventListener("pointerdown", startDrag);
+    handle.addEventListener("pointerdown", startDrag);
+  }
+
+  async function renderHome(): Promise<void> {
+    folders = await listFolders();
+    const summaries = await listProjectSummaries();
+    const tabs = $("folderTabs");
+    tabs.innerHTML = "";
+    const all = document.createElement("button");
+    all.type = "button";
+    all.className = `folder-tab${activeFolderId === "all" ? " active" : ""}`;
+    all.textContent = "All Projects";
+    all.dataset.testid = "folder-all";
+    all.addEventListener("click", () => {
+      activeFolderId = "all";
+      void renderHome();
+    });
+    tabs.append(all);
+    for (const folder of folders) {
+      const tab = document.createElement("button");
+      tab.type = "button";
+      tab.className = `folder-tab${activeFolderId === folder.id ? " active" : ""}`;
+      tab.textContent = folder.name;
+      tab.dataset.testid = `folder-${folder.name}`;
+      tab.addEventListener("click", () => {
+        activeFolderId = folder.id;
+        void renderHome();
+      });
+      tab.addEventListener("dblclick", () => {
+        const name = window.prompt("Rename folder", folder.name);
+        if (!name) return;
+        folder.name = name.trim() || folder.name;
+        void saveFolder(folder).then(() => renderHome());
+      });
+      const del = document.createElement("button");
+      del.type = "button";
+      del.textContent = "×";
+      del.title = "Delete folder";
+      del.addEventListener("click", (event) => {
+        event.stopPropagation();
+        if (!window.confirm(`Delete folder “${folder.name}”? Projects stay in All Projects.`)) return;
+        void deleteFolder(folder.id).then(() => {
+          if (activeFolderId === folder.id) activeFolderId = "all";
+          void renderHome();
+        });
+      });
+      tab.append(del);
+      tabs.append(tab);
+    }
+    const grid = $("projectGrid");
+    grid.innerHTML = "";
+    const visible = summaries.filter((item) => activeFolderId === "all" || item.folderId === activeFolderId);
+    if (visible.length === 0) {
+      const empty = document.createElement("p");
+      empty.className = "hint";
+      empty.textContent = "No saved animations in this folder yet.";
+      grid.append(empty);
+      return;
+    }
+    for (const summary of visible) {
+      const card = document.createElement("article");
+      card.className = "project-card";
+      card.dataset.testid = `project-card-${summary.title}`;
+      const thumb = document.createElement("canvas");
+      thumb.className = "project-thumb";
+      thumb.width = 320;
+      thumb.height = 180;
+      card.append(thumb);
+      const title = document.createElement("h3");
+      title.textContent = summary.title;
+      card.append(title);
+      const meta = document.createElement("p");
+      meta.className = "hint";
+      meta.textContent = `${summary.aspect === "portrait" ? "9:16 Shorts" : "16:9 Landscape"} · ${new Date(summary.updatedAt).toLocaleString()}`;
+      card.append(meta);
+      const row = document.createElement("div");
+      row.className = "row";
+      const open = document.createElement("button");
+      open.type = "button";
+      open.className = "primary";
+      open.textContent = "Open";
+      open.addEventListener("click", () => void openSaved(summary.id));
+      const rename = document.createElement("button");
+      rename.type = "button";
+      rename.textContent = "Rename";
+      rename.addEventListener("click", async () => {
+        const loaded = await loadProjectById(summary.id);
+        if (!loaded) return;
+        const name = window.prompt("Rename project", loaded.title);
+        if (!name) return;
+        loaded.title = name.trim() || loaded.title;
+        await saveProject(loaded);
+        void renderHome();
+      });
+      const dup = document.createElement("button");
+      dup.type = "button";
+      dup.textContent = "Duplicate";
+      dup.addEventListener("click", async () => {
+        const loaded = await loadProjectById(summary.id);
+        if (!loaded) return;
+        await saveProject(duplicateProject(loaded));
+        void renderHome();
+      });
+      const move = document.createElement("button");
+      move.type = "button";
+      move.textContent = "Move";
+      move.addEventListener("click", async () => {
+        const loaded = await loadProjectById(summary.id);
+        if (!loaded) return;
+        const names = ["All Projects", ...folders.map((folder) => folder.name)];
+        const choice = window.prompt(`Move to folder:\n${names.join(", ")}`, "All Projects");
+        if (choice == null) return;
+        const folder = folders.find((item) => item.name === choice.trim());
+        loaded.folderId = folder?.id ?? null;
+        await saveProject(loaded);
+        void renderHome();
+      });
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "danger";
+      del.textContent = "Delete";
+      del.addEventListener("click", async () => {
+        if (!window.confirm(`Delete “${summary.title}”?`)) return;
+        await deleteProject(summary.id);
+        void renderHome();
+      });
+      row.append(open, rename, dup, move, del);
+      card.append(row);
+      card.addEventListener("click", (event) => {
+        if (event.target instanceof HTMLButtonElement) return;
+        void openSaved(summary.id);
+      });
+      grid.append(card);
+      void loadProjectById(summary.id).then((loaded) => {
+        if (!loaded) return;
+        const paintThumb = () => {
+          const off = document.createElement("canvas");
+          renderProject(off, loaded, 0);
+          thumb.width = 320;
+          thumb.height = loaded.aspect === "portrait" ? 420 : 180;
+          const ctx = thumb.getContext("2d");
+          if (!ctx) return;
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(0, 0, thumb.width, thumb.height);
+          const scale = Math.min(thumb.width / off.width, thumb.height / off.height);
+          const w = off.width * scale;
+          const h = off.height * scale;
+          ctx.drawImage(off, (thumb.width - w) / 2, (thumb.height - h) / 2, w, h);
+        };
+        preloadProject(loaded, paintThumb);
+        paintThumb();
+      });
+    }
+  }
+
+  async function openSaved(id: string): Promise<void> {
+    const loaded = await loadProjectById(id);
+    if (!loaded) return;
+    setProject(loaded, true);
+  }
+
+  function undo(): void {
+    const previous = history.undo(project);
+    if (!previous) return;
+    project = previous;
+    selectedClipId = null;
+    markDirty();
+    renderAll();
+  }
+
+  function redo(): void {
+    const next = history.redo(project);
+    if (!next) return;
+    project = next;
+    selectedClipId = null;
+    markDirty();
+    renderAll();
   }
 
   function bindChrome(): void {
@@ -1194,40 +2177,109 @@ export function startApp(): void {
       cameraMode = true;
       $("btnCameraMode").classList.add("active");
       const camera = currentCamera();
-      camera.zoom = clamp(camera.zoom + 0.15, 0.4, 4);
-      recordCamera(camera);
+      camera.zoom = clamp(camera.zoom * 1.18, CAM_ZOOM_MIN, CAM_ZOOM_MAX);
+      recordCamera(camera, true);
     });
     $("camZoomOut").addEventListener("click", () => {
       cameraMode = true;
       $("btnCameraMode").classList.add("active");
       const camera = currentCamera();
-      camera.zoom = clamp(camera.zoom - 0.15, 0.4, 4);
-      recordCamera(camera);
+      camera.zoom = clamp(camera.zoom / 1.18, CAM_ZOOM_MIN, CAM_ZOOM_MAX);
+      recordCamera(camera, true);
     });
-    $("camReset").addEventListener("click", () => {
+    $("camReset").addEventListener("click", resetCameraView);
+    $("camResetLevel").addEventListener("click", () => {
       cameraMode = true;
       $("btnCameraMode").classList.add("active");
-      recordCamera(defaultCamera());
+      resetCameraLevel();
     });
     $("btnEraseClip").addEventListener("click", eraseSelected);
+    $("btnEraseKeyframe").addEventListener("click", () => deleteKeyframeAt());
+    $("btnPrevKey").addEventListener("click", () => jumpKeyframe(-1));
+    $("btnNextKey").addEventListener("click", () => jumpKeyframe(1));
     $("btnSplitClip").addEventListener("click", splitSelected);
     $("btnSliceClip").addEventListener("click", splitSelected);
-    $("btnSample").addEventListener("click", () => setProject(createSampleProject()));
-    $("welcomeSample").addEventListener("click", () => setProject(createSampleProject()));
-    $("welcomeFresh").addEventListener("click", () => {
-      $("welcome").classList.add("hidden");
+    $("btnUndo").addEventListener("click", undo);
+    $("btnRedo").addEventListener("click", redo);
+    $("btnHome").addEventListener("click", () => {
+      void saveNow().then(() => showHome());
+    });
+    $("btnFile").addEventListener("click", (event) => {
+      event.stopPropagation();
+      $("fileMenu").classList.toggle("hidden");
+    });
+    document.addEventListener("click", (event) => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (!$("fileMenu").contains(target) && target !== $("btnFile")) $("fileMenu").classList.add("hidden");
+      if (!$("trackMenu").contains(target) && target !== timeline) $("trackMenu").classList.add("hidden");
+      if (!$("transitionPopover").contains(target) && target !== timeline) $("transitionPopover").classList.add("hidden");
+    });
+    $("fileMenu").addEventListener("click", (event) => event.stopPropagation());
+    $("menuSave").addEventListener("click", () => {
+      $("fileMenu").classList.add("hidden");
+      void saveNow(true);
+    });
+    $("menuLoad").addEventListener("click", () => {
+      $("fileMenu").classList.add("hidden");
+      void saveNow().then(() => showHome());
+    });
+    $("menuNew").addEventListener("click", () => {
+      $("fileMenu").classList.add("hidden");
       $("newModal").classList.remove("hidden");
     });
-    $("btnNew").addEventListener("click", () => $("newModal").classList.remove("hidden"));
+    $("menuSample").addEventListener("click", () => {
+      $("fileMenu").classList.add("hidden");
+      setProject(createSampleProject());
+    });
+    $("menuExportBackup").addEventListener("click", () => {
+      $("fileMenu").classList.add("hidden");
+      const blob = new Blob([JSON.stringify(project)], { type: "application/json" });
+      downloadBlob(blob, `${project.title.replace(/[^\w\-]+/g, "_") || "project"}.json`);
+    });
+    $("menuSettings").addEventListener("click", openSettings);
+    $("homeNew").addEventListener("click", () => $("newModal").classList.remove("hidden"));
+    $("homeSample").addEventListener("click", () => setProject(createSampleProject()));
+    $("homeSettings").addEventListener("click", openSettings);
+    $("homeNewFolder").addEventListener("click", () => {
+      const name = window.prompt("Folder name", "My Folder");
+      if (!name) return;
+      const folder: Folder = { id: uid("folder"), name: name.trim() || "Folder", createdAt: Date.now() };
+      void saveFolder(folder).then(() => renderHome());
+    });
     $("cancelNew").addEventListener("click", () => $("newModal").classList.add("hidden"));
     $("createProject").addEventListener("click", () => {
       const aspect = (document.querySelector('input[name="aspect"]:checked') as HTMLInputElement).value as Aspect;
-      setProject(createEmptyProject(input("newTitle").value, aspect));
+      const folderId = activeFolderId === "all" ? null : activeFolderId;
+      setProject(createEmptyProject(input("newTitle").value, aspect, folderId));
       $("newModal").classList.add("hidden");
     });
+    $("closeSettings").addEventListener("click", () => $("settingsModal").classList.add("hidden"));
+    input("themeToggle").addEventListener("change", () => {
+      theme = input("themeToggle").checked ? "dark" : "light";
+      saveTheme(theme);
+      applyTheme(theme);
+      renderAll();
+    });
+    $("resetShortcuts").addEventListener("click", () => {
+      shortcuts = { ...DEFAULT_SHORTCUTS };
+      saveShortcuts(shortcuts);
+      renderShortcuts();
+    });
+    $("projectTitleBtn").addEventListener("click", () => {
+      const name = window.prompt("Rename project", project.title);
+      if (!name) return;
+      pushHistory();
+      project.title = name.trim() || project.title;
+      markDirty();
+    });
     $("btnAddText").addEventListener("click", () => {
-      const track = project.tracks.find((item) => item.kind === "text");
-      if (!track) return;
+      const track = targetTrack("text");
+      if (track.locked) {
+        toast("Unlock the track to add clips");
+        return;
+      }
+      pushHistory();
       const clip = makeClip({
         name: "Pop-in text",
         start: time,
@@ -1238,6 +2290,7 @@ export function startApp(): void {
       });
       track.clips.push(clip);
       selectedClipId = clip.id;
+      selectedTrackId = track.id;
       markDirty();
       renderAll();
     });
@@ -1247,15 +2300,12 @@ export function startApp(): void {
       pxPerSec = Number(input("timelineZoom").value);
       renderTimeline();
     });
-    $("btnSaveJson").addEventListener("click", () => {
-      const blob = new Blob([JSON.stringify(project)], { type: "application/json" });
-      downloadBlob(blob, `${project.title.replace(/[^\w\-]+/g, "_") || "project"}.json`);
-    });
     input("importJson").addEventListener("change", async () => {
       const file = input("importJson").files?.[0];
       if (!file) return;
       const parsed = migrateProject(JSON.parse(await file.text()));
       if (!parsed) throw new Error("That backup file is not an Artistry Animate project.");
+      parsed.id = uid("project");
       setProject(parsed);
     });
     $("btnExport").addEventListener("click", async () => {
@@ -1274,39 +2324,81 @@ export function startApp(): void {
       }
       $("exportModal").classList.add("hidden");
     });
+    $("transitionPopover").querySelectorAll("button").forEach((item) => {
+      item.addEventListener("click", () => {
+        const hit = transitionClipId ? findClip(project, transitionClipId) : null;
+        if (!hit) return;
+        pushHistory();
+        hit.clip.transitionOut = (item as HTMLButtonElement).dataset.transition as TransitionKind;
+        $("transitionPopover").classList.add("hidden");
+        markDirty();
+        renderAll();
+      });
+    });
     window.addEventListener("keydown", (event) => {
-      if (event.code === "Space" && !(event.target instanceof HTMLInputElement) && $("drawStudio").classList.contains("hidden")) {
+      if (capturingShortcut) {
+        event.preventDefault();
+        if (capturingShortcut !== "rotateModifier" && capturingShortcut !== "timelineScrollModifier") {
+          const key = event.code === "Space" ? "Space" : event.key.length === 1 ? event.key.toLowerCase() : event.key;
+          shortcuts[capturingShortcut] = key as never;
+          saveShortcuts(shortcuts);
+        }
+        capturingShortcut = null;
+        renderShortcuts();
+        return;
+      }
+      if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
+      if (view !== "editor") return;
+      if (!$("drawStudio").classList.contains("hidden")) {
+        if ((event.ctrlKey || event.metaKey) && eventMatchesKey(event, shortcuts.undo) && !event.shiftKey) {
+          event.preventDefault();
+          pad.undo();
+          return;
+        }
+        if ((event.ctrlKey || event.metaKey) && (eventMatchesKey(event, shortcuts.redo) || (event.shiftKey && eventMatchesKey(event, shortcuts.undo)))) {
+          event.preventDefault();
+          pad.redo();
+          return;
+        }
+      }
+      if (eventMatchesKey(event, shortcuts.playPause) && $("drawStudio").classList.contains("hidden")) {
         event.preventDefault();
         if (playing) {
           pause();
           renderAll();
         } else play();
       }
-      if (event.key === "Delete" || event.key === "Backspace") {
-        if (event.target instanceof HTMLInputElement) return;
-        eraseSelected();
+      if ((event.ctrlKey || event.metaKey) && eventMatchesKey(event, shortcuts.undo) && !event.shiftKey) {
+        event.preventDefault();
+        undo();
       }
+      if ((event.ctrlKey || event.metaKey) && (eventMatchesKey(event, shortcuts.redo) || (event.shiftKey && eventMatchesKey(event, shortcuts.undo)))) {
+        event.preventDefault();
+        redo();
+      }
+      if (eventMatchesKey(event, shortcuts.prevKeyframe)) jumpKeyframe(-1);
+      if (eventMatchesKey(event, shortcuts.nextKeyframe)) jumpKeyframe(1);
+      if (eventMatchesKey(event, shortcuts.deleteClip)) eraseSelected();
+      if (eventMatchesKey(event, shortcuts.eraseKeyframe)) deleteKeyframeAt();
     });
     window.addEventListener("resize", () => renderStage());
+    const observer = new ResizeObserver(() => renderStage());
+    observer.observe($("stageFrame"));
   }
 
   async function boot(): Promise<void> {
+    applyTheme(theme);
+    const version = document.querySelector("[data-testid='settings-version']");
+    if (version) version.textContent = `Artistry Animate ${APP_VERSION}`;
     bindInspector();
     bindStage();
     bindTimeline();
     bindDraw();
     bindSoundtrack();
     bindChrome();
-    const saved = migrateProject(await loadProject());
-    if (saved) {
-      setProject(saved);
-      $("welcome").classList.add("hidden");
-    } else {
-      project = createSampleProject();
-      preloadProject(project, () => renderAll());
-      void preloadAudio().then(() => renderAll());
-      renderAll();
-    }
+    bindSplit();
+    await listProjectSummaries();
+    showHome();
   }
 
   void boot();

@@ -1,6 +1,7 @@
 import { amplitudeAt } from "./audio";
 import { cameraAtClip, defaultCamera, transformAt } from "./keyframes";
-import type { Asset, CameraState, Clip, MouthRig, Project, Track, Transform } from "./types";
+import type { Asset, CameraState, Clip, MouthRig, Project, Track, Transform, TransitionKind } from "./types";
+import { TRANSITION_SEC } from "./types";
 
 const imageCache = new Map<string, HTMLImageElement>();
 const audioBuffers = new Map<string, AudioBuffer>();
@@ -13,7 +14,7 @@ export function getCachedImage(src: string): HTMLImageElement | null {
     img.src = src;
     imageCache.set(src, img);
   }
-  return imageCache.get(src) ?? null;
+  return null;
 }
 
 export function setAudioBuffer(src: string, buffer: AudioBuffer): void {
@@ -48,6 +49,10 @@ export function preloadProject(project: Project, onReady?: () => void): void {
       img.src = src;
       imageCache.set(src, img);
     }
+    if (img.complete && img.naturalWidth > 0) {
+      done();
+      continue;
+    }
     img.addEventListener("load", done, { once: true });
     img.addEventListener("error", done, { once: true });
   }
@@ -75,6 +80,34 @@ export function cameraAt(project: Project, time: number): CameraState {
   return cameraAtClip(clip, time);
 }
 
+export function applyCameraTransform(
+  ctx: CanvasRenderingContext2D,
+  project: Project,
+  camera: CameraState,
+): void {
+  ctx.translate(project.width / 2 + camera.panX, project.height / 2 + camera.panY);
+  ctx.rotate(((camera.rotation ?? 0) * Math.PI) / 180);
+  ctx.scale(camera.zoom, camera.zoom);
+  ctx.translate(-project.width / 2, -project.height / 2);
+}
+
+export function canvasToWorld(
+  project: Project,
+  camera: CameraState,
+  x: number,
+  y: number,
+): { x: number; y: number } {
+  const dx = x - (project.width / 2 + camera.panX);
+  const dy = y - (project.height / 2 + camera.panY);
+  const rad = (-(camera.rotation ?? 0) * Math.PI) / 180;
+  const rx = dx * Math.cos(rad) - dy * Math.sin(rad);
+  const ry = dx * Math.sin(rad) + dy * Math.cos(rad);
+  return {
+    x: rx / camera.zoom + project.width / 2,
+    y: ry / camera.zoom + project.height / 2,
+  };
+}
+
 function assetFrame(asset: Asset, time: number): string {
   if (asset.frames && asset.frames.length > 0) {
     const index = Math.floor(time * 8) % asset.frames.length;
@@ -85,13 +118,14 @@ function assetFrame(asset: Asset, time: number): string {
 
 export function talkingAmplitude(project: Project, time: number): number {
   let peak = 0;
-  const voice = project.tracks.find((track) => track.kind === "voice");
-  for (const clip of voice?.clips ?? []) {
-    if (time < clip.start || time >= clip.start + clip.duration || !clip.audioSrc) continue;
-    const buffer = getAudioBuffer(clip.audioSrc);
-    if (!buffer) continue;
-    const local = (clip.audioOffset ?? 0) + (time - clip.start);
-    peak = Math.max(peak, amplitudeAt(buffer, local));
+  for (const track of project.tracks.filter((item) => item.kind === "voice")) {
+    for (const clip of track.clips) {
+      if (time < clip.start || time >= clip.start + clip.duration || !clip.audioSrc) continue;
+      const buffer = getAudioBuffer(clip.audioSrc);
+      if (!buffer) continue;
+      const local = (clip.audioOffset ?? 0) + (time - clip.start);
+      peak = Math.max(peak, amplitudeAt(buffer, local));
+    }
   }
   return peak;
 }
@@ -102,6 +136,62 @@ export function mouthIndexFor(rig: MouthRig, project: Project, time: number): nu
   if (amp < project.talkSensitivity) return 0;
   const cycle = Math.floor(time / 0.11) % (rig.shapes.length - 1);
   return cycle + 1;
+}
+
+function adjacentPair(track: Track, clip: Clip): { prev: Clip | null; next: Clip | null } {
+  const sorted = [...track.clips].sort((a, b) => a.start - b.start);
+  const index = sorted.findIndex((item) => item.id === clip.id);
+  const prev = index > 0 ? sorted[index - 1]! : null;
+  const next = index >= 0 && index < sorted.length - 1 ? sorted[index + 1]! : null;
+  const touching = (a: Clip, b: Clip) => Math.abs(a.start + a.duration - b.start) < 1 / 20;
+  return {
+    prev: prev && touching(prev, clip) ? prev : null,
+    next: next && touching(clip, next) ? next : null,
+  };
+}
+
+export function transitionKind(clip: Clip | null | undefined): TransitionKind {
+  return clip?.transitionOut ?? "cut";
+}
+
+export function clipOpacity(track: Track, clip: Clip, time: number): number {
+  const { prev, next } = adjacentPair(track, clip);
+  const fade = TRANSITION_SEC;
+  let opacity = 1;
+  if (prev) {
+    const kind = transitionKind(prev);
+    const local = time - clip.start;
+    if (kind === "fade" && local < fade) opacity *= Math.max(0, local / fade);
+    if (kind === "dissolve") {
+      const window = fade / 2;
+      if (time < clip.start + window) opacity *= Math.max(0, (time - (clip.start - window)) / fade);
+    }
+  }
+  if (next) {
+    const kind = transitionKind(clip);
+    const remain = clip.start + clip.duration - time;
+    if (kind === "fade" && remain < fade) opacity *= Math.max(0, remain / fade);
+    if (kind === "dissolve") {
+      const window = fade / 2;
+      if (time > clip.start + clip.duration - window) {
+        opacity *= Math.max(0, (clip.start + clip.duration + window - time) / fade);
+      }
+    }
+  }
+  return Math.max(0, Math.min(1, opacity));
+}
+
+export function clipAudioGain(track: Track, clip: Clip, time: number): number {
+  return clipOpacity(track, clip, time);
+}
+
+function clipDrawWindow(track: Track, clip: Clip): { start: number; end: number } {
+  const { prev, next } = adjacentPair(track, clip);
+  let start = clip.start;
+  let end = clip.start + clip.duration;
+  if (prev && transitionKind(prev) === "dissolve") start -= TRANSITION_SEC / 2;
+  if (next && transitionKind(clip) === "dissolve") end += TRANSITION_SEC / 2;
+  return { start, end };
 }
 
 function drawText(ctx: CanvasRenderingContext2D, clip: Clip, transform: Transform): void {
@@ -165,19 +255,27 @@ function drawClip(
   clip: Clip,
   time: number,
 ): void {
-  const transform = clipTransformAt(clip, time);
+  const sampleTime = Math.min(Math.max(time, clip.start), clip.start + clip.duration - 1 / 240);
+  const transform = clipTransformAt(clip, sampleTime);
+  const opacity = clipOpacity(track, clip, time);
+  if (opacity <= 0.001) return;
+  ctx.save();
+  ctx.globalAlpha *= opacity;
   if (track.kind === "text") {
     drawText(ctx, clip, transform);
+    ctx.restore();
     return;
   }
   const asset = project.assets.find((item) => item.id === clip.assetId);
-  if (!asset) return;
-  ctx.save();
+  if (!asset) {
+    ctx.restore();
+    return;
+  }
   ctx.translate(transform.x, transform.y);
   ctx.rotate((transform.rotation * Math.PI) / 180);
   ctx.scale(transform.scale, transform.scale);
-  if (!drawMouthRig(ctx, asset, time, project)) {
-    const img = getCachedImage(assetFrame(asset, time));
+  if (!drawMouthRig(ctx, asset, sampleTime, project)) {
+    const img = getCachedImage(assetFrame(asset, sampleTime));
     if (img) ctx.drawImage(img, -img.width / 2, -img.height / 2);
   }
   ctx.restore();
@@ -205,21 +303,21 @@ export function renderProject(
   if (canvas.width !== project.width) canvas.width = project.width;
   if (canvas.height !== project.height) canvas.height = project.height;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 1;
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, project.width, project.height);
 
   const camera = cameraAt(project, time);
   ctx.save();
-  ctx.translate(project.width / 2 + camera.panX, project.height / 2 + camera.panY);
-  ctx.scale(camera.zoom, camera.zoom);
-  ctx.translate(-project.width / 2, -project.height / 2);
+  applyCameraTransform(ctx, project, camera);
 
   const visual = project.tracks.filter((track) =>
     track.kind === "character" || track.kind === "prop" || track.kind === "text",
   );
   for (const track of visual) {
     for (const clip of track.clips) {
-      if (time >= clip.start && time < clip.start + clip.duration) {
+      const window = clipDrawWindow(track, clip);
+      if (time >= window.start && time < window.end) {
         drawClip(ctx, project, track, clip, time);
       }
     }
@@ -233,7 +331,7 @@ export function renderProject(
     ctx.strokeRect(8, 8, project.width - 16, project.height - 16);
     ctx.fillStyle = "rgba(31,111,235,0.9)";
     ctx.font = "700 22px Segoe UI, sans-serif";
-    ctx.fillText("Camera Mode — drag, pinch, or scroll to frame the shot", 24, 40);
+    ctx.fillText("Camera Mode — drag, pinch, twist, or scroll to frame the shot", 24, 40);
     ctx.restore();
   }
 
@@ -265,9 +363,7 @@ function drawSelection(
   const hw = (bounds.w * transform.scale) / 2;
   const hh = (bounds.h * transform.scale) / 2;
   ctx.save();
-  ctx.translate(project.width / 2 + camera.panX, project.height / 2 + camera.panY);
-  ctx.scale(camera.zoom, camera.zoom);
-  ctx.translate(-project.width / 2, -project.height / 2);
+  applyCameraTransform(ctx, project, camera);
   ctx.translate(transform.x, transform.y);
   ctx.rotate((transform.rotation * Math.PI) / 180);
   ctx.strokeStyle = "#1f6feb";
@@ -326,14 +422,13 @@ export function hitTestHandle(
   const hit = findClip(project, clipId);
   if (!hit) return null;
   const camera = cameraAt(project, time);
-  const localX = (x - project.width / 2 - camera.panX) / camera.zoom + project.width / 2;
-  const localY = (y - project.height / 2 - camera.panY) / camera.zoom + project.height / 2;
+  const world = canvasToWorld(project, camera, x, y);
   const transform = clipTransformAt(hit.clip, time);
   const bounds = clipBounds(project, hit.track, hit.clip);
   const hw = (bounds.w * transform.scale) / 2;
   const hh = (bounds.h * transform.scale) / 2;
-  const dx = localX - transform.x;
-  const dy = localY - transform.y;
+  const dx = world.x - transform.x;
+  const dy = world.y - transform.y;
   const rad = (-transform.rotation * Math.PI) / 180;
   const rx = dx * Math.cos(rad) - dy * Math.sin(rad);
   const ry = dx * Math.sin(rad) + dy * Math.cos(rad);
@@ -363,8 +458,7 @@ export function hitTest(
   y: number,
 ): { track: Track; clip: Clip } | null {
   const camera = cameraAt(project, time);
-  const localX = (x - project.width / 2 - camera.panX) / camera.zoom + project.width / 2;
-  const localY = (y - project.height / 2 - camera.panY) / camera.zoom + project.height / 2;
+  const world = canvasToWorld(project, camera, x, y);
   const visual = [...project.tracks]
     .filter((track) => track.kind === "character" || track.kind === "prop" || track.kind === "text")
     .reverse();
@@ -373,8 +467,8 @@ export function hitTest(
       if (time < clip.start || time >= clip.start + clip.duration) continue;
       const transform = clipTransformAt(clip, time);
       const bounds = clipBounds(project, track, clip);
-      const dx = localX - transform.x;
-      const dy = localY - transform.y;
+      const dx = world.x - transform.x;
+      const dy = world.y - transform.y;
       const rad = (-transform.rotation * Math.PI) / 180;
       const rx = dx * Math.cos(rad) - dy * Math.sin(rad);
       const ry = dx * Math.sin(rad) + dy * Math.cos(rad);
@@ -386,7 +480,7 @@ export function hitTest(
   return null;
 }
 
-export function canvasPoint(canvas: HTMLCanvasElement, event: PointerEvent | WheelEvent): { x: number; y: number } {
+export function canvasPoint(canvas: HTMLCanvasElement, event: PointerEvent | WheelEvent | DragEvent): { x: number; y: number } {
   const rect = canvas.getBoundingClientRect();
   return {
     x: ((event.clientX - rect.left) / rect.width) * canvas.width,
@@ -400,9 +494,18 @@ export function screenToWorld(
   x: number,
   y: number,
 ): { x: number; y: number } {
-  const camera = cameraAt(project, time);
-  return {
-    x: (x - project.width / 2 - camera.panX) / camera.zoom + project.width / 2,
-    y: (y - project.height / 2 - camera.panY) / camera.zoom + project.height / 2,
-  };
+  return canvasToWorld(project, cameraAt(project, time), x, y);
+}
+
+export function adjacentSeams(track: Track): { left: Clip; right: Clip; time: number }[] {
+  const sorted = [...track.clips].sort((a, b) => a.start - b.start);
+  const seams: { left: Clip; right: Clip; time: number }[] = [];
+  for (let i = 0; i < sorted.length - 1; i += 1) {
+    const left = sorted[i]!;
+    const right = sorted[i + 1]!;
+    if (Math.abs(left.start + left.duration - right.start) < 1 / 20) {
+      seams.push({ left, right, time: right.start });
+    }
+  }
+  return seams;
 }
