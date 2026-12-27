@@ -70,6 +70,7 @@ export function makeTrack(kind: TrackKind, index: number): Track {
     kind,
     clips: [],
     locked: false,
+    talksWith: kind === "character" ? "all" : undefined,
   };
 }
 

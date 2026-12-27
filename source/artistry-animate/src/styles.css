@@ -1089,6 +1089,29 @@ html[data-theme="dark"] .mouth-thumb { background: #1d2c3b; }
   gap: 6px;
   box-shadow: 0 12px 28px var(--shadow);
   min-width: 160px;
+  max-width: min(280px, calc(100vw - 16px));
+  max-height: min(70vh, 420px);
+  overflow: auto;
+}
+.track-menu-heading {
+  padding: 4px 8px 0;
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--muted);
+}
+.track-menu-choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  text-align: left;
+}
+.track-menu-check {
+  width: 1.1em;
+  flex: 0 0 1.1em;
+  font-weight: 800;
+  color: var(--accent);
 }
 .toast {
   position: fixed;

@@ -78,6 +78,15 @@ import {
   type ThemeName,
 } from "./settings";
 import { analyzeVisemeAt, mouthIndexFor, resetLipSyncState } from "./lipsync";
+import {
+  charactersTalkingWith,
+  fallbackTalksWithAfterVoiceDelete,
+  normalizeTalksWith,
+  TALKS_WITH_ALL,
+  TALKS_WITH_NONE,
+  talksWithOf,
+  voiceTrackLabel,
+} from "./talks-with";
 import { attachScrollSlider, syncAllScrollSliders } from "./scroll-slider";
 import { makeWiggleFrames } from "./stick";
 import { trimClipEnd, trimClipStart } from "./clip-trim";
@@ -303,6 +312,7 @@ export function startApp(): void {
 
   function setProject(next: Project, openEditor = true): void {
     pause();
+    normalizeTalksWith(next);
     project = next;
     time = 0;
     selectedClipId = null;
@@ -975,6 +985,28 @@ export function startApp(): void {
     ctx.restore();
   }
 
+  function trackMenuMark(track: Track): string {
+    if (track.kind === "character") return "▾";
+    return canAddTrack(project, track.kind) || tracksOfKind(project, track.kind).length > 1 ? "▾" : "+";
+  }
+
+  function paintTrackLabel(
+    ctx: CanvasRenderingContext2D,
+    track: Track,
+    y: number,
+    colors: { label: string },
+  ): void {
+    const talking = track.kind === "voice" ? charactersTalkingWith(project, track.id) : [];
+    ctx.fillStyle = colors.label;
+    ctx.font = '12px "Plus Jakarta Sans", "Segoe UI", sans-serif';
+    ctx.fillText(track.name, 28, talking.length ? y + 17 : y + 24, LABEL_W - 54);
+    if (!talking.length) return;
+    ctx.globalAlpha = 0.78;
+    ctx.font = '10px "Plus Jakarta Sans", "Segoe UI", sans-serif';
+    ctx.fillText(talking.join(", "), 28, y + 32, LABEL_W - 54);
+    ctx.globalAlpha = track.locked ? 0.72 : 1;
+  }
+
   function paintLockedTrack(ctx: CanvasRenderingContext2D, y: number, width: number): void {
     const dark = document.documentElement.dataset.theme === "dark";
     ctx.save();
@@ -1064,12 +1096,11 @@ export function startApp(): void {
       ctx.fillStyle = colors.label;
       ctx.globalAlpha = track.locked ? 0.72 : 1;
       drawPadlock(ctx, 7, y + 11, Boolean(track.locked), colors.label);
-      ctx.font = '12px "Plus Jakarta Sans", "Segoe UI", sans-serif';
-      ctx.fillText(track.name, 28, y + 24, LABEL_W - 54);
+      paintTrackLabel(ctx, track, y, colors);
       ctx.globalAlpha = 1;
       if (track.kind !== "camera") {
         ctx.fillStyle = colors.ink;
-        ctx.fillText(canAddTrack(project, track.kind) || tracksOfKind(project, track.kind).length > 1 ? "▾" : "+", LABEL_W - 22, y + 25);
+        ctx.fillText(trackMenuMark(track), LABEL_W - 22, y + 25);
       }
       for (const clip of track.clips) {
         const x = LABEL_W + clip.start * pxPerSec;
@@ -1114,8 +1145,7 @@ export function startApp(): void {
         ctx.fillStyle = colors.label;
         ctx.globalAlpha = 0.9;
         drawPadlock(ctx, 7, y + 11, true, colors.label);
-        ctx.font = '12px "Plus Jakarta Sans", "Segoe UI", sans-serif';
-        ctx.fillText(track.name, 28, y + 24, LABEL_W - 54);
+        paintTrackLabel(ctx, track, y, colors);
         ctx.globalAlpha = 1;
       }
       for (const seam of adjacentSeams(track)) {
@@ -1774,9 +1804,55 @@ export function startApp(): void {
     return Math.floor((y - HEADER_H) / ROW_H);
   }
 
+  function addTalksWithChoices(menu: HTMLElement, track: Track): void {
+    const heading = document.createElement("div");
+    heading.className = "track-menu-heading";
+    heading.textContent = "Talks with";
+    menu.append(heading);
+    const current = talksWithOf(track);
+    const voices = tracksOfKind(project, "voice");
+    const choices: { value: string; label: string; testid: string }[] = [
+      ...voices.map((voice, index) => ({
+        value: voice.id,
+        label: voiceTrackLabel(voice, index + 1),
+        testid: `talks-with-${voice.id}`,
+      })),
+      { value: TALKS_WITH_ALL, label: "All soundtracks", testid: "talks-with-all" },
+      { value: TALKS_WITH_NONE, label: "Nobody", testid: "talks-with-none" },
+    ];
+    for (const choice of choices) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "track-menu-choice";
+      button.dataset.testid = choice.testid;
+      button.setAttribute("aria-checked", choice.value === current ? "true" : "false");
+      button.setAttribute("role", "menuitemradio");
+      const mark = document.createElement("span");
+      mark.className = "track-menu-check";
+      mark.textContent = choice.value === current ? "✓" : "";
+      const label = document.createElement("span");
+      label.textContent = choice.label;
+      button.append(mark, label);
+      button.addEventListener("click", () => {
+        if (track.locked) {
+          toast("This track is locked");
+          return;
+        }
+        pushHistory();
+        track.talksWith = choice.value;
+        menu.classList.add("hidden");
+        markDirty();
+        renderAll();
+      });
+      menu.append(button);
+    }
+  }
+
   function openTrackMenu(track: Track, clientX: number, clientY: number): void {
     const menu = $("trackMenu");
     menu.innerHTML = "";
+    menu.setAttribute("role", "menu");
+    if (track.kind === "character") addTalksWithChoices(menu, track);
     if (canAddTrack(project, track.kind)) {
       const add = document.createElement("button");
       add.type = "button";
@@ -1803,6 +1879,7 @@ export function startApp(): void {
       del.addEventListener("click", () => {
         pushHistory();
         project.tracks = project.tracks.filter((item) => item.id !== track.id);
+        if (track.kind === "voice") fallbackTalksWithAfterVoiceDelete(project, track.id);
         if (selectedTrackId === track.id) selectedTrackId = firstTrack(project, track.kind)?.id ?? null;
         menu.classList.add("hidden");
         markDirty();
@@ -1811,9 +1888,13 @@ export function startApp(): void {
       menu.append(del);
     }
     if (!menu.childElementCount) return;
-    menu.style.left = `${clientX}px`;
-    menu.style.top = `${clientY}px`;
     menu.classList.remove("hidden");
+    const width = menu.offsetWidth;
+    const height = menu.offsetHeight;
+    const left = Math.max(8, Math.min(clientX, window.innerWidth - width - 8));
+    const top = Math.max(8, Math.min(clientY, window.innerHeight - height - 8));
+    menu.style.left = `${left}px`;
+    menu.style.top = `${top}px`;
   }
 
   function openTransitionPopover(clip: Clip, clientX: number, clientY: number): void {
@@ -2893,7 +2974,6 @@ export function startApp(): void {
     $("btnPrevKey").addEventListener("click", () => jumpKeyframe(-1));
     $("btnNextKey").addEventListener("click", () => jumpKeyframe(1));
     $("btnSplitClip").addEventListener("click", splitSelected);
-    $("btnSliceClip").addEventListener("click", splitSelected);
     $("btnUndo").addEventListener("click", undo);
     $("btnRedo").addEventListener("click", redo);
     $("btnHome").addEventListener("click", () => {
@@ -3191,8 +3271,8 @@ export function startApp(): void {
     (window as unknown as { __aaLipsync?: unknown }).__aaLipsync = {
       analyzeVisemeAt,
       setAudioBuffer,
-      mouthIndexFor: (rig: unknown, project: unknown, time: number) =>
-        mouthIndexFor(rig as never, project as never, time, getAudioBuffer),
+      mouthIndexFor: (rig: unknown, project: unknown, time: number, characterTrack?: unknown) =>
+        mouthIndexFor(rig as never, project as never, time, getAudioBuffer, characterTrack as never),
     };
     bindInspector();
     bindStage();

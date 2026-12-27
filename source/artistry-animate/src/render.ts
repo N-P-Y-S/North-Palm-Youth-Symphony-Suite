@@ -141,8 +141,8 @@ export function talkingAmplitude(project: Project, time: number): number {
   return peak;
 }
 
-export function mouthIndexFor(rig: MouthRig, project: Project, time: number): number {
-  return pickMouthIndex(rig, project, time, getAudioBuffer);
+export function mouthIndexFor(rig: MouthRig, project: Project, time: number, characterTrack?: Track | null): number {
+  return pickMouthIndex(rig, project, time, getAudioBuffer, characterTrack);
 }
 
 function adjacentPair(track: Track, clip: Clip): { prev: Clip | null; next: Clip | null } {
@@ -256,8 +256,9 @@ function overlayMouth(
   time: number,
   project: Project,
   region = rig.region,
+  characterTrack?: Track | null,
 ): void {
-  const index = mouthIndexFor(rig, project, time);
+  const index = mouthIndexFor(rig, project, time, characterTrack);
   const shape = rig.shapes[index] ?? rig.shapes[0];
   const mouth = shape ? getCachedImage(shape.src) : null;
   if (!mouth) return;
@@ -280,6 +281,7 @@ function drawMouthRig(
   asset: Asset,
   time: number,
   project: Project,
+  characterTrack?: Track | null,
 ): boolean {
   const rig = asset.mouthRig;
   if (!rig || rig.shapes.length === 0) return false;
@@ -290,7 +292,7 @@ function drawMouthRig(
   if (!body) return false;
   const prepared = preparedMouthBody(body, boiled, rig.region, body.width, body.height);
   ctx.drawImage(prepared, -prepared.width / 2, -prepared.height / 2);
-  overlayMouth(ctx, rig, body, time, project);
+  overlayMouth(ctx, rig, body, time, project, rig.region, characterTrack);
   return true;
 }
 
@@ -300,6 +302,7 @@ function drawRunPose(
   clip: Clip,
   time: number,
   project: Project,
+  characterTrack?: Track | null,
 ): boolean {
   if (!runIsActive(clip) || !clip.run) return false;
   const pose = clip.run.poses[runPoseIndex(clip, time)] ?? clip.run.poses[0];
@@ -311,7 +314,7 @@ function drawRunPose(
   if (asset.mouthRig?.shapes.length && base) {
     const prepared = mouthlessRunPose(poseImg, base, asset.mouthRig.region);
     ctx.drawImage(prepared.canvas, -baseW / 2, -baseH / 2);
-    overlayMouth(ctx, asset.mouthRig, base, time, project, asset.mouthRig.region);
+    overlayMouth(ctx, asset.mouthRig, base, time, project, asset.mouthRig.region, characterTrack);
     return true;
   }
   drawFittedImage(ctx, poseImg, baseW, baseH);
@@ -344,7 +347,7 @@ function drawClip(
   ctx.translate(transform.x, transform.y);
   ctx.rotate((transform.rotation * Math.PI) / 180);
   ctx.scale(transform.scale, transform.scale);
-  if (!drawRunPose(ctx, asset, clip, sampleTime, project) && !drawMouthRig(ctx, asset, sampleTime, project)) {
+  if (!drawRunPose(ctx, asset, clip, sampleTime, project, track) && !drawMouthRig(ctx, asset, sampleTime, project, track)) {
     const img = getCachedImage(assetFrame(asset, sampleTime));
     if (img) ctx.drawImage(img, -img.width / 2, -img.height / 2);
   }

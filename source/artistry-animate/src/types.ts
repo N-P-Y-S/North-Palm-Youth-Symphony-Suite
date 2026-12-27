@@ -134,6 +134,8 @@ export interface Track {
   kind: TrackKind;
   clips: Clip[];
   locked?: boolean;
+  /** Character tracks only. "all", "none", or a voice track id. Missing means "all". */
+  talksWith?: string;
 }
 
 export interface Voiceover {

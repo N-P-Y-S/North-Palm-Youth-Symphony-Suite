@@ -1,6 +1,7 @@
 import { uid } from "./ids";
 import { cloneTransform, defaultCamera, normalizeCamera } from "./keyframes";
 import { defaultTracks, makeClip } from "./project";
+import { normalizeTalksWith } from "./talks-with";
 import { normalizeRunCycle } from "./run";
 import type {
   Asset,
@@ -151,6 +152,7 @@ function toV3(
     track.locked = Boolean(track.locked);
     for (const clip of track.clips) normalizeClip(track, clip);
   }
+  normalizeTalksWith(next);
   return next;
 }
 
