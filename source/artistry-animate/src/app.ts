@@ -1346,10 +1346,11 @@ export function startApp(): void {
     for (const source of STICKER_SOURCES) {
       const chip = document.createElement("button");
       chip.type = "button";
-      chip.textContent = source.label;
+      const selected = stickerSearchEnabled.has(source.id);
+      chip.textContent = selected ? `✓ ${source.label}` : source.label;
       chip.dataset.testid = `sticker-source-${source.id}`;
-      chip.classList.toggle("active", stickerSearchEnabled.has(source.id));
-      chip.setAttribute("aria-pressed", stickerSearchEnabled.has(source.id) ? "true" : "false");
+      chip.classList.toggle("active", selected);
+      chip.setAttribute("aria-pressed", selected ? "true" : "false");
       chip.addEventListener("click", () => {
         if (stickerSearchEnabled.has(source.id)) stickerSearchEnabled.delete(source.id);
         else stickerSearchEnabled.add(source.id);
