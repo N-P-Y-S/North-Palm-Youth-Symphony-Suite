@@ -1,4 +1,4 @@
-import { STARTER_SFX, MicMeter, decodeAudio, paintWaveform, playSfx } from "./audio";
+import { MicMeter, decodeAudio, paintWaveform } from "./audio";
 import { CloudUi } from "./cloud-ui";
 import {
   deleteFolder,
@@ -6,8 +6,12 @@ import {
   listFolders,
   listProjectSummaries,
   loadProjectById,
+  loadSoundLibrary,
+  loadStickerLibrary,
   saveFolder,
   saveProject,
+  saveSoundLibrary,
+  saveStickerLibrary,
 } from "./db";
 import { hexToHsv, hsvToHex, paintColorWheel, pickWheelColor } from "./color-wheel";
 import { DrawingPad } from "./drawing";
@@ -87,6 +91,15 @@ import {
   talksWithOf,
   voiceTrackLabel,
 } from "./talks-with";
+import {
+  LIBRARY_SOUNDS,
+  MY_SOUNDS,
+  SOUND_CATEGORIES,
+  librarySound,
+  remapOldSfxId,
+  soundFileUrl,
+} from "./sound-library";
+import { BUILTIN_STICKERS, MY_STICKERS, STICKER_CATEGORIES, type LibrarySticker } from "./sticker-library";
 import { attachScrollSlider, syncAllScrollSliders } from "./scroll-slider";
 import { makeWiggleFrames } from "./stick";
 import { trimClipEnd, trimClipStart } from "./clip-trim";
@@ -183,6 +196,17 @@ export function startApp(): void {
   let recorder: MediaRecorder | null = null;
   let recordedChunks: Blob[] = [];
   let previewAudio: HTMLAudioElement | null = null;
+  let previewingSoundId: string | null = null;
+  let deviceSounds: CustomSfx[] = [];
+  let deviceCategories: string[] = [];
+  const openSoundFolders = new Set<string>();
+  let pendingSfxUpload: { src: string; duration: number; fileName: string } | null = null;
+  let editingCustomSfxId: string | null = null;
+  let deviceStickers: LibrarySticker[] = [];
+  let deviceStickerCategories: string[] = [];
+  const openStickerFolders = new Set<string>();
+  let pendingStickerUpload: { src: string; fileName: string } | null = null;
+  let editingStickerId: string | null = null;
   let runPoseEdit: { clipId: string; poseIndex: number } | null = null;
 
   const stageDrag = {
@@ -314,6 +338,8 @@ export function startApp(): void {
     pause();
     normalizeTalksWith(next);
     project = next;
+    rememberProjectSounds();
+    rememberProjectStickers();
     time = 0;
     selectedClipId = null;
     selectedTrackId = project.tracks[0]?.id ?? null;
@@ -540,8 +566,8 @@ export function startApp(): void {
       const card = makeAssetCard(asset);
       if (asset.kind === "pose") poseGrid.append(card);
       else if (asset.kind === "photo") photoGrid.append(card);
-      else propGrid.append(card);
-      if (asset.kind !== "photo") studioLibrary.append(makeAssetCard(asset, true));
+      else if (asset.kind !== "sticker") propGrid.append(card);
+      if (asset.kind !== "photo" && asset.kind !== "sticker") studioLibrary.append(makeAssetCard(asset, true));
     }
   }
 
@@ -563,7 +589,7 @@ export function startApp(): void {
       }
       renderLibrary();
     });
-    if (!forStudio && (asset.kind === "pose" || asset.kind === "prop" || asset.kind === "photo" || asset.kind === "mouth")) {
+    if (!forStudio && (asset.kind === "pose" || asset.kind === "prop" || asset.kind === "photo" || asset.kind === "mouth" || asset.kind === "sticker")) {
       card.addEventListener("pointerdown", (event) => startLibraryDrag(event, asset));
     }
     return card;
@@ -651,45 +677,352 @@ export function startApp(): void {
     syncAllScrollSliders();
   }
 
+  function customCategoryName(sound: CustomSfx): string {
+    return sound.category?.trim() || MY_SOUNDS;
+  }
+
+  function allSoundCategories(): string[] {
+    const names = [...SOUND_CATEGORIES.map((category) => category.name), MY_SOUNDS, ...deviceCategories, ...(project.customCategories ?? [])];
+    for (const sound of deviceSounds) names.push(customCategoryName(sound));
+    return [...new Set(names)];
+  }
+
+  function soundsInCategory(category: string): { id: string; name: string; src: string; duration: number; custom: boolean }[] {
+    const builtIn = LIBRARY_SOUNDS.filter((sound) => sound.category === category).map((sound) => ({
+      id: sound.id,
+      name: sound.name,
+      src: soundFileUrl(sound.file),
+      duration: sound.duration,
+      custom: false,
+    }));
+    const custom = deviceSounds
+      .filter((sound) => customCategoryName(sound) === category)
+      .map((sound) => ({
+        id: sound.id,
+        name: sound.name,
+        src: sound.src,
+        duration: sound.duration,
+        custom: true,
+      }));
+    return [...builtIn, ...custom];
+  }
+
+  async function persistSoundLibrary(): Promise<void> {
+    await saveSoundLibrary({ sounds: deviceSounds, categories: deviceCategories });
+  }
+
+  function rememberProjectSounds(): void {
+    let changed = false;
+    for (const sound of project.customSfx) {
+      const category = customCategoryName(sound);
+      sound.category = category;
+      if (category !== MY_SOUNDS && !SOUND_CATEGORIES.some((item) => item.name === category) && !deviceCategories.includes(category)) {
+        deviceCategories.push(category);
+        changed = true;
+      }
+      const existing = deviceSounds.find((item) => item.id === sound.id);
+      if (!existing) {
+        deviceSounds.push({ ...sound, category });
+        changed = true;
+      }
+    }
+    for (const category of project.customCategories ?? []) {
+      if (category && !deviceCategories.includes(category) && !SOUND_CATEGORIES.some((item) => item.name === category) && category !== MY_SOUNDS) {
+        deviceCategories.push(category);
+        changed = true;
+      }
+    }
+    if (changed) void persistSoundLibrary();
+  }
+
+  function fillCategorySelect(select: HTMLSelectElement, selected: string, includeNew: boolean): void {
+    select.innerHTML = "";
+    for (const name of allSoundCategories()) {
+      const option = document.createElement("option");
+      option.value = name;
+      option.textContent = name;
+      select.append(option);
+    }
+    if (includeNew) {
+      const option = document.createElement("option");
+      option.value = "__new__";
+      option.textContent = "+ New category";
+      select.append(option);
+    }
+    select.value = allSoundCategories().includes(selected) ? selected : MY_SOUNDS;
+  }
+
   function renderSfx(): void {
     const list = $("sfxList");
     list.innerHTML = "";
-    for (const sfx of STARTER_SFX) {
-      const row = document.createElement("div");
-      row.className = "sfx-row";
-      row.innerHTML = `<span>${sfx.name}</span>`;
-      const preview = document.createElement("button");
-      preview.type = "button";
-      preview.textContent = "Preview";
-      preview.addEventListener("click", () => {
-        void audioCtx.resume();
-        playSfx(audioCtx, sfx.id);
+    for (const category of allSoundCategories()) {
+      const sounds = soundsInCategory(category);
+      if (category !== MY_SOUNDS && sounds.length === 0 && !SOUND_CATEGORIES.some((item) => item.name === category)) continue;
+      const folder = document.createElement("div");
+      folder.className = "sfx-folder";
+      folder.dataset.testid = `sfx-folder-${category}`;
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = "sfx-folder-toggle";
+      toggle.dataset.testid = `sfx-folder-toggle-${category}`;
+      const open = openSoundFolders.has(category);
+      toggle.setAttribute("aria-expanded", open ? "true" : "false");
+      toggle.innerHTML = `<span>${category}</span><span class="sfx-folder-count">${sounds.length} sound${sounds.length === 1 ? "" : "s"}</span>`;
+      toggle.addEventListener("click", () => {
+        if (openSoundFolders.has(category)) openSoundFolders.delete(category);
+        else openSoundFolders.add(category);
+        renderSfx();
       });
-      const add = document.createElement("button");
-      add.type = "button";
-      add.textContent = "Add";
-      add.dataset.testid = `add-sfx-${sfx.id}`;
-      add.addEventListener("click", () => addSfx(sfx.id, sfx.name));
-      row.append(preview, add);
-      list.append(row);
+      folder.append(toggle);
+      if (open) {
+        const body = document.createElement("div");
+        body.className = "sfx-folder-body";
+        if (sounds.length === 0) {
+          const empty = document.createElement("p");
+          empty.className = "hint";
+          empty.textContent = "No sounds in this folder yet.";
+          body.append(empty);
+        }
+        for (const sound of sounds) {
+          body.append(soundRow(sound));
+        }
+        folder.append(body);
+      }
+      list.append(folder);
     }
-    const custom = $("customSfxList");
-    custom.innerHTML = "";
-    for (const sfx of project.customSfx) {
-      const row = document.createElement("div");
-      row.className = "sfx-row";
-      row.innerHTML = `<span>${sfx.name}</span>`;
-      const preview = document.createElement("button");
-      preview.type = "button";
-      preview.textContent = "Preview";
-      preview.addEventListener("click", () => playSrc(sfx.src));
-      const add = document.createElement("button");
-      add.type = "button";
-      add.textContent = "Add";
-      add.addEventListener("click", () => addSfx("custom", sfx.name, sfx.src, sfx.duration, sfx.id));
-      row.append(preview, add);
-      custom.append(row);
+  }
+
+  function soundRow(sound: { id: string; name: string; src: string; duration: number; custom: boolean }): HTMLElement {
+    const row = document.createElement("div");
+    row.className = "sfx-row";
+    row.draggable = true;
+    row.dataset.testid = `sfx-row-${sound.id}`;
+    const label = document.createElement("span");
+    label.textContent = sound.name;
+    const preview = document.createElement("button");
+    preview.type = "button";
+    preview.dataset.testid = `preview-sfx-${sound.id}`;
+    preview.textContent = previewingSoundId === sound.id ? "Stop" : "Play";
+    preview.addEventListener("click", () => togglePreview(sound.id, sound.src));
+    const add = document.createElement("button");
+    add.type = "button";
+    add.textContent = "Add";
+    add.dataset.testid = `add-sfx-${sound.id}`;
+    add.addEventListener("click", () => addLibrarySound(sound));
+    row.append(label, preview, add);
+    if (sound.custom) {
+      const more = document.createElement("button");
+      more.type = "button";
+      more.className = "sfx-more";
+      more.textContent = "⋯";
+      more.title = "Rename, move, or delete";
+      more.setAttribute("aria-label", `Edit ${sound.name}`);
+      more.dataset.testid = `edit-sfx-${sound.id}`;
+      more.addEventListener("click", () => openCustomSoundEditor(sound.id));
+      row.append(more);
+      let pressTimer = 0;
+      row.addEventListener("pointerdown", () => {
+        pressTimer = window.setTimeout(() => openCustomSoundEditor(sound.id), 550);
+      });
+      const clearPress = () => window.clearTimeout(pressTimer);
+      row.addEventListener("pointerup", clearPress);
+      row.addEventListener("pointerleave", clearPress);
+      row.addEventListener("pointercancel", clearPress);
     }
+    row.addEventListener("dragstart", (event) => {
+      event.dataTransfer?.setData("text/sfx-id", sound.id);
+      event.dataTransfer?.setData("text/sfx-custom", sound.custom ? "1" : "0");
+    });
+    return row;
+  }
+
+  function addLibrarySound(sound: { id: string; name: string; src: string; duration: number; custom: boolean }, start = time): void {
+    if (sound.custom) {
+      const custom = deviceSounds.find((item) => item.id === sound.id);
+      if (custom && !project.customSfx.some((item) => item.id === custom.id)) {
+        project.customSfx.push({ ...custom });
+      }
+      addSfx("custom", sound.name, sound.src, sound.duration, sound.id, start);
+      return;
+    }
+    addSfx(sound.id, sound.name, sound.src, sound.duration, undefined, start);
+  }
+
+  function openCustomSoundEditor(id: string): void {
+    const sound = deviceSounds.find((item) => item.id === id);
+    if (!sound) return;
+    editingCustomSfxId = id;
+    input("sfxEditName").value = sound.name;
+    fillCategorySelect(select("sfxEditCategory"), customCategoryName(sound), false);
+    $("sfxEditModal").classList.remove("hidden");
+  }
+
+  function stickerCategoryName(sticker: LibrarySticker): string {
+    return sticker.category?.trim() || MY_STICKERS;
+  }
+
+  function allStickerCategories(): string[] {
+    const names = [MY_STICKERS, ...STICKER_CATEGORIES.map((category) => category.name), ...deviceStickerCategories, ...(project.stickerCategories ?? [])];
+    for (const sticker of [...BUILTIN_STICKERS, ...deviceStickers]) names.push(stickerCategoryName(sticker));
+    return [...new Set(names.filter(Boolean))];
+  }
+
+  function stickersInCategory(category: string): LibrarySticker[] {
+    return [...BUILTIN_STICKERS, ...deviceStickers].filter((sticker) => stickerCategoryName(sticker) === category);
+  }
+
+  async function persistStickerLibrary(): Promise<void> {
+    await saveStickerLibrary({ stickers: deviceStickers, categories: deviceStickerCategories });
+  }
+
+  function rememberProjectStickers(): void {
+    let changed = false;
+    for (const asset of project.assets) {
+      if (asset.kind !== "sticker") continue;
+      const category = asset.category?.trim() || MY_STICKERS;
+      asset.category = category;
+      if (category !== MY_STICKERS && !STICKER_CATEGORIES.some((item) => item.name === category) && !deviceStickerCategories.includes(category)) {
+        deviceStickerCategories.push(category);
+        changed = true;
+      }
+      if (!deviceStickers.some((item) => item.id === asset.id) && !BUILTIN_STICKERS.some((item) => item.id === asset.id)) {
+        deviceStickers.push({ id: asset.id, name: asset.name, category, src: asset.src });
+        changed = true;
+      }
+    }
+    if (changed) void persistStickerLibrary();
+  }
+
+  function ensureStickerAsset(sticker: LibrarySticker): Asset {
+    const existing = project.assets.find((asset) => asset.id === sticker.id);
+    if (existing) {
+      existing.name = sticker.name;
+      existing.src = sticker.src;
+      existing.category = stickerCategoryName(sticker);
+      existing.kind = "sticker";
+      return existing;
+    }
+    const asset: Asset = {
+      id: sticker.id,
+      name: sticker.name,
+      kind: "sticker",
+      src: sticker.src,
+      category: stickerCategoryName(sticker),
+    };
+    project.assets.push(asset);
+    return asset;
+  }
+
+  function fillStickerCategorySelect(selectEl: HTMLSelectElement, selected: string, includeNew: boolean): void {
+    selectEl.innerHTML = "";
+    for (const name of allStickerCategories()) {
+      const option = document.createElement("option");
+      option.value = name;
+      option.textContent = name;
+      selectEl.append(option);
+    }
+    if (includeNew) {
+      const option = document.createElement("option");
+      option.value = "__new__";
+      option.textContent = "+ New category";
+      selectEl.append(option);
+    }
+    selectEl.value = allStickerCategories().includes(selected) ? selected : MY_STICKERS;
+  }
+
+  function renderStickers(): void {
+    const empty = $("stickerEmpty");
+    const list = $("stickerFolders");
+    list.innerHTML = "";
+    const total = BUILTIN_STICKERS.length + deviceStickers.length;
+    empty.classList.toggle("hidden", total > 0);
+    if (total === 0) return;
+    for (const category of allStickerCategories()) {
+      const stickers = stickersInCategory(category);
+      if (category !== MY_STICKERS && stickers.length === 0 && !STICKER_CATEGORIES.some((item) => item.name === category)) continue;
+      const folder = document.createElement("div");
+      folder.className = "sfx-folder";
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = "sfx-folder-toggle";
+      toggle.dataset.testid = `sticker-folder-toggle-${category}`;
+      const open = openStickerFolders.has(category);
+      toggle.setAttribute("aria-expanded", open ? "true" : "false");
+      toggle.innerHTML = `<span>${category}</span><span class="sfx-folder-count">${stickers.length} sticker${stickers.length === 1 ? "" : "s"}</span>`;
+      toggle.addEventListener("click", () => {
+        if (openStickerFolders.has(category)) openStickerFolders.delete(category);
+        else openStickerFolders.add(category);
+        renderStickers();
+      });
+      folder.append(toggle);
+      if (open) {
+        const body = document.createElement("div");
+        body.className = "sfx-folder-body";
+        if (stickers.length === 0) {
+          const hint = document.createElement("p");
+          hint.className = "hint";
+          hint.textContent = "No stickers in this folder yet.";
+          body.append(hint);
+        }
+        for (const sticker of stickers) body.append(stickerCard(sticker));
+        folder.append(body);
+      }
+      list.append(folder);
+    }
+  }
+
+  function stickerCard(sticker: LibrarySticker): HTMLElement {
+    const card = document.createElement("div");
+    card.className = "sticker-card";
+    card.dataset.testid = `sticker-${sticker.id}`;
+    const img = document.createElement("img");
+    img.alt = "";
+    img.src = sticker.src;
+    const label = document.createElement("span");
+    label.textContent = sticker.name;
+    card.append(img, label);
+    const custom = !BUILTIN_STICKERS.some((item) => item.id === sticker.id);
+    if (custom) {
+      const more = document.createElement("button");
+      more.type = "button";
+      more.textContent = "⋯";
+      more.title = "Rename, move, or delete";
+      more.setAttribute("aria-label", `Edit ${sticker.name}`);
+      more.dataset.testid = `edit-sticker-${sticker.id}`;
+      more.addEventListener("click", (event) => {
+        event.stopPropagation();
+        openStickerEditor(sticker.id);
+      });
+      card.append(more);
+      let pressTimer = 0;
+      card.addEventListener("pointerdown", (event) => {
+        if (event.target instanceof HTMLButtonElement) return;
+        pressTimer = window.setTimeout(() => openStickerEditor(sticker.id), 550);
+      });
+      const clearPress = () => window.clearTimeout(pressTimer);
+      card.addEventListener("pointerup", clearPress);
+      card.addEventListener("pointerleave", clearPress);
+      card.addEventListener("pointercancel", clearPress);
+    }
+    card.addEventListener("click", (event) => {
+      if (event.target instanceof HTMLButtonElement) return;
+      if (libraryDrag.active || libraryDrag.suppressClick) return;
+      placeAssetAt(ensureStickerAsset(sticker));
+    });
+    card.addEventListener("pointerdown", (event) => {
+      if (event.target instanceof HTMLButtonElement) return;
+      startLibraryDrag(event, ensureStickerAsset(sticker));
+    });
+    return card;
+  }
+
+  function openStickerEditor(id: string): void {
+    const sticker = deviceStickers.find((item) => item.id === id);
+    if (!sticker) return;
+    editingStickerId = id;
+    input("stickerEditName").value = sticker.name;
+    fillStickerCategorySelect(select("stickerEditCategory"), stickerCategoryName(sticker), false);
+    $("stickerEditModal").classList.remove("hidden");
   }
 
   function renderSoundtrack(): void {
@@ -759,7 +1092,23 @@ export function startApp(): void {
     stopPreview();
     previewAudio = new Audio(src);
     previewAudio.currentTime = 0;
+    previewAudio.addEventListener("ended", () => {
+      previewingSoundId = null;
+      if (view === "editor") renderSfx();
+    });
     void previewAudio.play();
+  }
+
+  function togglePreview(id: string, src: string): void {
+    if (previewingSoundId === id) {
+      previewingSoundId = null;
+      stopPreview();
+      renderSfx();
+      return;
+    }
+    previewingSoundId = id;
+    playSrc(src);
+    renderSfx();
   }
 
   function stopPreview(): void {
@@ -798,7 +1147,7 @@ export function startApp(): void {
     }
   }
 
-  function addSfx(id: Clip["sfxId"], name: string, audioSrc?: string, audioDuration?: number, customSfxId?: string): void {
+  function addSfx(id: Clip["sfxId"], name: string, audioSrc?: string, audioDuration?: number, customSfxId?: string, start = time): void {
     const track = targetTrack("sfx");
     if (track.locked) {
       toast("Unlock the track to add clips");
@@ -807,7 +1156,7 @@ export function startApp(): void {
     pushHistory();
     const clip = makeClip({
       name,
-      start: time,
+      start,
       duration: audioDuration ?? 0.6,
       sfxId: id,
       audioSrc,
@@ -848,7 +1197,7 @@ export function startApp(): void {
   function placeAssetAt(asset: Asset, x?: number, y?: number): void {
     const selected = selectedTrackId ? project.tracks.find((track) => track.id === selectedTrackId) : null;
     const kind =
-      asset.kind === "pose" || asset.kind === "mouth" || (asset.kind === "photo" && selected?.kind === "character")
+      asset.kind === "pose" || asset.kind === "mouth" || ((asset.kind === "photo" || asset.kind === "sticker") && selected?.kind === "character")
         ? "character"
         : "prop";
     const track = targetTrack(kind);
@@ -865,7 +1214,7 @@ export function startApp(): void {
       transform: defaultTransform(project, {
         x: x ?? project.width / 2,
         y: y ?? project.height / 2 + (kind === "character" ? 40 : 0),
-        scale: asset.kind === "photo" ? 0.45 : asset.kind === "pose" ? 1 : 0.8,
+        scale: asset.kind === "photo" || asset.kind === "sticker" ? 0.45 : asset.kind === "pose" ? 1 : 0.8,
       }),
     });
     track.clips.push(clip);
@@ -1219,6 +1568,7 @@ export function startApp(): void {
   function renderAll(): void {
     if (view !== "editor") return;
     renderLibrary();
+    renderStickers();
     renderSfx();
     renderSoundtrack();
     renderInspector();
@@ -1246,9 +1596,13 @@ export function startApp(): void {
       for (const clip of track.clips) {
         if (clip.start + clip.duration < from) continue;
         const when = clip.start - from;
-        if (clip.sfxId && clip.sfxId !== "custom") {
-          playSfx(audioCtx, clip.sfxId, audioCtx.currentTime + Math.max(0, when));
-        } else if (clip.audioSrc) {
+        const mapped = remapOldSfxId(clip.sfxId);
+        const library = mapped ? librarySound(mapped) : undefined;
+        const src = clip.audioSrc || (library ? soundFileUrl(library.file) : undefined);
+        if (src) {
+          clip.audioSrc = clip.audioSrc || src;
+        }
+        if (clip.audioSrc) {
           const buffer = await decodeAudio(audioCtx, clip.audioSrc);
           setAudioBuffer(clip.audioSrc, buffer);
           const source = audioCtx.createBufferSource();
@@ -2089,12 +2443,25 @@ export function startApp(): void {
     timeline.addEventListener("dragover", (event) => event.preventDefault());
     timeline.addEventListener("drop", (event) => {
       event.preventDefault();
+      const rect = timeline.getBoundingClientRect();
+      const x = ((event.clientX - rect.left) / rect.width) * timelineCssWidth;
+      const at = clamp((x - LABEL_W) / pxPerSec, 0, duration());
+      const sfxId = event.dataTransfer?.getData("text/sfx-id");
+      if (sfxId) {
+        const custom = event.dataTransfer?.getData("text/sfx-custom") === "1";
+        if (custom) {
+          const sound = deviceSounds.find((entry) => entry.id === sfxId);
+          if (sound) addLibrarySound({ id: sound.id, name: sound.name, src: sound.src, duration: sound.duration, custom: true }, at);
+          return;
+        }
+        const sound = librarySound(sfxId);
+        if (sound) addLibrarySound({ id: sound.id, name: sound.name, src: soundFileUrl(sound.file), duration: sound.duration, custom: false }, at);
+        return;
+      }
       const id = event.dataTransfer?.getData("text/soundtrack-id");
       const item = project.soundtrack.find((entry) => entry.id === id);
       if (!item) return;
-      const rect = timeline.getBoundingClientRect();
-      const x = ((event.clientX - rect.left) / rect.width) * timelineCssWidth;
-      addSoundtrackClip(item, clamp((x - LABEL_W) / pxPerSec, 0, duration()));
+      addSoundtrackClip(item, at);
     });
     $("timelineScroll").addEventListener(
       "wheel",
@@ -2623,15 +2990,188 @@ export function startApp(): void {
     });
     input("sfxUpload").addEventListener("change", async () => {
       const file = input("sfxUpload").files?.[0];
+      input("sfxUpload").value = "";
       if (!file) return;
-      const src = await readFileAsDataUrl(file);
-      const buffer = await decodeAudio(audioCtx, src);
-      setAudioBuffer(src, buffer);
-      pushHistory();
-      const item: CustomSfx = { id: uid("sfx"), name: file.name, src, duration: buffer.duration };
-      project.customSfx.push(item);
+      try {
+        const src = await readFileAsDataUrl(file);
+        const buffer = await decodeAudio(audioCtx, src);
+        setAudioBuffer(src, buffer);
+        pendingSfxUpload = {
+          src,
+          duration: buffer.duration,
+          fileName: file.name.replace(/\.[a-z0-9]+$/i, "") || "My sound",
+        };
+        input("sfxUploadName").value = pendingSfxUpload.fileName;
+        fillCategorySelect(select("sfxUploadCategory"), MY_SOUNDS, true);
+        $("sfxNewCategoryWrap").classList.add("hidden");
+        input("sfxNewCategory").value = "";
+        $("sfxUploadModal").classList.remove("hidden");
+      } catch {
+        toast("Could not open that sound");
+      }
+    });
+    select("sfxUploadCategory").addEventListener("change", () => {
+      $("sfxNewCategoryWrap").classList.toggle("hidden", select("sfxUploadCategory").value !== "__new__");
+    });
+    $("sfxUploadCancel").addEventListener("click", () => {
+      pendingSfxUpload = null;
+      $("sfxUploadModal").classList.add("hidden");
+    });
+    $("sfxUploadSave").addEventListener("click", () => {
+      if (!pendingSfxUpload) return;
+      const name = input("sfxUploadName").value.trim() || pendingSfxUpload.fileName;
+      let category = select("sfxUploadCategory").value;
+      if (category === "__new__") {
+        category = input("sfxNewCategory").value.trim();
+        if (!category) {
+          toast("Type a name for the new category");
+          return;
+        }
+      }
+      if (!category) category = MY_SOUNDS;
+      if (category !== MY_SOUNDS && !SOUND_CATEGORIES.some((item) => item.name === category) && !deviceCategories.includes(category)) {
+        deviceCategories.push(category);
+      }
+      const item: CustomSfx = {
+        id: uid("sfx"),
+        name,
+        src: pendingSfxUpload.src,
+        duration: pendingSfxUpload.duration,
+        category,
+      };
+      deviceSounds.push(item);
+      project.customSfx.push({ ...item });
+      project.customCategories = [...deviceCategories];
+      pendingSfxUpload = null;
+      $("sfxUploadModal").classList.add("hidden");
+      openSoundFolders.add(category);
+      void persistSoundLibrary();
       markDirty();
       renderSfx();
+    });
+    $("sfxEditCancel").addEventListener("click", () => {
+      editingCustomSfxId = null;
+      $("sfxEditModal").classList.add("hidden");
+    });
+    $("sfxEditSave").addEventListener("click", () => {
+      const sound = deviceSounds.find((item) => item.id === editingCustomSfxId);
+      if (!sound) return;
+      sound.name = input("sfxEditName").value.trim() || sound.name;
+      sound.category = select("sfxEditCategory").value || MY_SOUNDS;
+      const projectSound = project.customSfx.find((item) => item.id === sound.id);
+      if (projectSound) {
+        projectSound.name = sound.name;
+        projectSound.category = sound.category;
+      }
+      editingCustomSfxId = null;
+      $("sfxEditModal").classList.add("hidden");
+      openSoundFolders.add(sound.category);
+      void persistSoundLibrary();
+      markDirty();
+      renderSfx();
+    });
+    $("sfxEditDelete").addEventListener("click", () => {
+      const sound = deviceSounds.find((item) => item.id === editingCustomSfxId);
+      if (!sound) return;
+      if (!window.confirm(`Delete “${sound.name}”?`)) return;
+      deviceSounds = deviceSounds.filter((item) => item.id !== sound.id);
+      project.customSfx = project.customSfx.filter((item) => item.id !== sound.id);
+      editingCustomSfxId = null;
+      $("sfxEditModal").classList.add("hidden");
+      void persistSoundLibrary();
+      markDirty();
+      renderSfx();
+    });
+    input("stickerUpload").addEventListener("change", async () => {
+      const file = input("stickerUpload").files?.[0];
+      input("stickerUpload").value = "";
+      if (!file) return;
+      const okType = /image\/(png|webp|gif|svg\+xml)/i.test(file.type) || /\.(png|webp|gif|svg)$/i.test(file.name);
+      if (!okType) {
+        toast("Please choose a PNG, WebP, GIF, or SVG sticker");
+        return;
+      }
+      const src = await readFileAsDataUrl(file);
+      pendingStickerUpload = { src, fileName: file.name.replace(/\.[a-z0-9]+$/i, "") || "My sticker" };
+      input("stickerUploadName").value = pendingStickerUpload.fileName;
+      fillStickerCategorySelect(select("stickerUploadCategory"), MY_STICKERS, true);
+      $("stickerNewCategoryWrap").classList.add("hidden");
+      input("stickerNewCategory").value = "";
+      $("stickerUploadModal").classList.remove("hidden");
+    });
+    select("stickerUploadCategory").addEventListener("change", () => {
+      $("stickerNewCategoryWrap").classList.toggle("hidden", select("stickerUploadCategory").value !== "__new__");
+    });
+    $("stickerUploadCancel").addEventListener("click", () => {
+      pendingStickerUpload = null;
+      $("stickerUploadModal").classList.add("hidden");
+    });
+    $("stickerUploadSave").addEventListener("click", () => {
+      if (!pendingStickerUpload) return;
+      const name = input("stickerUploadName").value.trim() || pendingStickerUpload.fileName;
+      let category = select("stickerUploadCategory").value;
+      if (category === "__new__") {
+        category = input("stickerNewCategory").value.trim();
+        if (!category) {
+          toast("Type a name for the new category");
+          return;
+        }
+      }
+      if (!category) category = MY_STICKERS;
+      if (category !== MY_STICKERS && !STICKER_CATEGORIES.some((item) => item.name === category) && !deviceStickerCategories.includes(category)) {
+        deviceStickerCategories.push(category);
+      }
+      const sticker: LibrarySticker = { id: uid("sticker"), name, src: pendingStickerUpload.src, category };
+      deviceStickers.push(sticker);
+      project.stickerCategories = [...deviceStickerCategories];
+      pendingStickerUpload = null;
+      $("stickerUploadModal").classList.add("hidden");
+      openStickerFolders.add(category);
+      void persistStickerLibrary();
+      markDirty();
+      renderStickers();
+    });
+    $("stickerEditCancel").addEventListener("click", () => {
+      editingStickerId = null;
+      $("stickerEditModal").classList.add("hidden");
+    });
+    $("stickerEditSave").addEventListener("click", () => {
+      const sticker = deviceStickers.find((item) => item.id === editingStickerId);
+      if (!sticker) return;
+      sticker.name = input("stickerEditName").value.trim() || sticker.name;
+      sticker.category = select("stickerEditCategory").value || MY_STICKERS;
+      const asset = project.assets.find((item) => item.id === sticker.id);
+      if (asset) {
+        asset.name = sticker.name;
+        asset.category = sticker.category;
+      }
+      for (const track of project.tracks) {
+        for (const clip of track.clips) {
+          if (clip.assetId === sticker.id) clip.name = sticker.name;
+        }
+      }
+      editingStickerId = null;
+      $("stickerEditModal").classList.add("hidden");
+      openStickerFolders.add(sticker.category);
+      void persistStickerLibrary();
+      markDirty();
+      renderAll();
+    });
+    $("stickerEditDelete").addEventListener("click", () => {
+      const sticker = deviceStickers.find((item) => item.id === editingStickerId);
+      if (!sticker) return;
+      if (!window.confirm(`Delete “${sticker.name}”?`)) return;
+      deviceStickers = deviceStickers.filter((item) => item.id !== sticker.id);
+      project.assets = project.assets.filter((asset) => asset.id !== sticker.id);
+      for (const track of project.tracks) {
+        track.clips = track.clips.filter((clip) => clip.assetId !== sticker.id);
+      }
+      if (selectedClipId && !findClip(project, selectedClipId)) selectedClipId = null;
+      editingStickerId = null;
+      $("stickerEditModal").classList.add("hidden");
+      void persistStickerLibrary();
+      markDirty();
+      renderAll();
     });
     input("photoUpload").addEventListener("change", async () => {
       const file = input("photoUpload").files?.[0];
@@ -3274,6 +3814,23 @@ export function startApp(): void {
       mouthIndexFor: (rig: unknown, project: unknown, time: number, characterTrack?: unknown) =>
         mouthIndexFor(rig as never, project as never, time, getAudioBuffer, characterTrack as never),
     };
+    const library = await loadSoundLibrary();
+    deviceSounds = library.sounds;
+    deviceCategories = library.categories;
+    const stickers = await loadStickerLibrary();
+    deviceStickers = stickers.stickers;
+    deviceStickerCategories = stickers.categories;
+    const creditList = $("soundCreditList");
+    for (const sound of LIBRARY_SOUNDS) {
+      const item = document.createElement("li");
+      const link = document.createElement("a");
+      link.href = sound.sourcePage;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = `${sound.name} — ${sound.sourcePage.replace(/^https:\/\//, "")}`;
+      item.append(link);
+      creditList.append(item);
+    }
     bindInspector();
     bindStage();
     bindTimeline();

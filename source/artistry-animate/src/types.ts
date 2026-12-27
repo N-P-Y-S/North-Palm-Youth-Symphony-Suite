@@ -1,21 +1,11 @@
 export type Aspect = "landscape" | "portrait";
 export type Interp = "smooth" | "snap";
-export type AssetKind = "pose" | "prop" | "photo" | "mouth";
+export type AssetKind = "pose" | "prop" | "photo" | "mouth" | "sticker";
 export type RunSpeed = "frantic" | "fast" | "jog";
 export type TrackKind = "voice" | "character" | "prop" | "text" | "camera" | "sfx";
 export type TextStyle = "comic" | "speech" | "thought";
 export type TransitionKind = "cut" | "fade" | "dissolve";
-export type SfxId =
-  | "pop"
-  | "click"
-  | "whoosh"
-  | "boing"
-  | "typing"
-  | "thud"
-  | "sparkle"
-  | "sting"
-  | "splash"
-  | "custom";
+export type SfxId = string;
 
 export interface Transform {
   x: number;
@@ -87,6 +77,7 @@ export interface Asset {
   name: string;
   kind: AssetKind;
   src: string;
+  category?: string;
   frames?: string[];
   wiggleStrength?: number;
   mouthRig?: MouthRig;
@@ -97,6 +88,7 @@ export interface CustomSfx {
   name: string;
   src: string;
   duration: number;
+  category?: string;
 }
 
 export interface SoundtrackItem {
@@ -156,6 +148,8 @@ export interface Project {
   tracks: Track[];
   soundtrack: SoundtrackItem[];
   customSfx: CustomSfx[];
+  customCategories?: string[];
+  stickerCategories?: string[];
   talkSensitivity: number;
   voiceover: Voiceover | null;
   updatedAt: number;

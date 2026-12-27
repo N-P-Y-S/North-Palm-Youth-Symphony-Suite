@@ -813,7 +813,30 @@ input[type="text"], input[type="number"], select {
   background: var(--panel);
   color: var(--ink);
 }
-.sfx-list, .soundtrack-list, .keyframe-list { display: grid; gap: 8px; }
+.sfx-list, .soundtrack-list, .keyframe-list, .sfx-folders { display: grid; gap: 8px; }
+.sfx-folder {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+  overflow: hidden;
+}
+.sfx-folder-toggle {
+  width: 100%;
+  min-height: 52px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  font-weight: 800;
+  text-align: left;
+  padding: 10px 14px;
+}
+.sfx-folder-count { color: var(--muted); font-weight: 700; }
+.sfx-folder-body { display: grid; gap: 8px; padding: 0 8px 8px; }
 .sfx-row, .sound-card, .key-row {
   display: grid;
   grid-template-columns: 1fr auto auto auto;
@@ -822,8 +845,48 @@ input[type="text"], input[type="number"], select {
   border: 1px solid var(--line);
   border-radius: 12px;
   padding: 8px;
-  background: var(--card);
+  background: var(--panel);
 }
+.sfx-row { grid-template-columns: minmax(0, 1fr) auto auto auto; min-height: 52px; }
+.sfx-row span { font-weight: 700; }
+.sfx-row button, .sfx-folder-toggle { min-height: 44px; }
+.sfx-row .sfx-more { min-width: 44px; font-size: 20px; }
+.sticker-card {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  min-height: 72px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 8px;
+  background: var(--panel);
+  touch-action: none;
+}
+.sticker-card img {
+  width: 64px;
+  height: 64px;
+  object-fit: contain;
+  background:
+    linear-gradient(45deg, #d9e2ec 25%, transparent 25%) 0 0 / 12px 12px,
+    linear-gradient(-45deg, #d9e2ec 25%, transparent 25%) 0 6px / 12px 12px,
+    linear-gradient(45deg, transparent 75%, #d9e2ec 75%) 6px -6px / 12px 12px,
+    linear-gradient(-45deg, transparent 75%, #d9e2ec 75%) -6px 0 / 12px 12px,
+    #fff;
+  border-radius: 8px;
+}
+.sticker-card span { font-weight: 700; }
+.sticker-card button { min-width: 44px; min-height: 44px; }
+.sound-credits { margin-top: 16px; }
+.sound-credits h2 { margin-bottom: 6px; }
+.sound-credit-list {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+}
+.sound-credit-list a { color: var(--accent); }
 .sound-card { grid-template-columns: 1fr; touch-action: pan-y; }
 .sound-card .row { display: grid; grid-template-columns: 1fr; gap: 6px; }
 .sound-card .preview-row { grid-template-columns: 1fr 1fr; }

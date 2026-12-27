@@ -1,22 +1,39 @@
 import { migrateProject } from "./migrate";
-import type { Folder, Project, ProjectSummary } from "./types";
+import { MY_SOUNDS } from "./sound-library";
+import { MY_STICKERS } from "./sticker-library";
+import type { CustomSfx, Folder, Project, ProjectSummary } from "./types";
+import type { LibrarySticker } from "./sticker-library";
 
 const DB_NAME = "artistry-animate";
 const PROJECTS = "projects";
 const FOLDERS = "folders";
 const META = "meta";
 const CLOUD = "cloud";
+const SOUNDS = "sounds";
+const STICKERS = "stickers";
 const LEGACY_KEY = "current";
+
+export interface DeviceSoundLibrary {
+  sounds: CustomSfx[];
+  categories: string[];
+}
+
+export interface DeviceStickerLibrary {
+  stickers: LibrarySticker[];
+  categories: string[];
+}
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, 3);
+    const request = indexedDB.open(DB_NAME, 5);
     request.onupgradeneeded = () => {
       const db = request.result;
       if (!db.objectStoreNames.contains(PROJECTS)) db.createObjectStore(PROJECTS);
       if (!db.objectStoreNames.contains(FOLDERS)) db.createObjectStore(FOLDERS);
       if (!db.objectStoreNames.contains(META)) db.createObjectStore(META);
       if (!db.objectStoreNames.contains(CLOUD)) db.createObjectStore(CLOUD);
+      if (!db.objectStoreNames.contains(SOUNDS)) db.createObjectStore(SOUNDS);
+      if (!db.objectStoreNames.contains(STICKERS)) db.createObjectStore(STICKERS);
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error ?? new Error("IndexedDB failed"));
@@ -199,6 +216,58 @@ export async function clearProject(): Promise<void> {
   await withDb(async (db) => {
     const tx = db.transaction([PROJECTS, META], "readwrite");
     tx.objectStore(META).delete("currentId");
+    await txDone(tx);
+  });
+}
+
+export async function loadSoundLibrary(): Promise<DeviceSoundLibrary> {
+  return withDb(async (db) => {
+    const tx = db.transaction(SOUNDS, "readonly");
+    const raw = (await requestValue(tx.objectStore(SOUNDS).get("library"))) as DeviceSoundLibrary | undefined;
+    await txDone(tx);
+    return {
+      sounds: (raw?.sounds ?? []).map((sound) => ({ ...sound, category: sound.category?.trim() || MY_SOUNDS })),
+      categories: [...new Set((raw?.categories ?? []).map((name) => name.trim()).filter(Boolean))],
+    };
+  });
+}
+
+export async function saveSoundLibrary(library: DeviceSoundLibrary): Promise<void> {
+  await withDb(async (db) => {
+    const tx = db.transaction(SOUNDS, "readwrite");
+    tx.objectStore(SOUNDS).put(
+      {
+        sounds: library.sounds,
+        categories: [...new Set(library.categories.map((name) => name.trim()).filter(Boolean))],
+      },
+      "library",
+    );
+    await txDone(tx);
+  });
+}
+
+export async function loadStickerLibrary(): Promise<DeviceStickerLibrary> {
+  return withDb(async (db) => {
+    const tx = db.transaction(STICKERS, "readonly");
+    const raw = (await requestValue(tx.objectStore(STICKERS).get("library"))) as DeviceStickerLibrary | undefined;
+    await txDone(tx);
+    return {
+      stickers: (raw?.stickers ?? []).map((sticker) => ({ ...sticker, category: sticker.category?.trim() || MY_STICKERS })),
+      categories: [...new Set((raw?.categories ?? []).map((name) => name.trim()).filter(Boolean))],
+    };
+  });
+}
+
+export async function saveStickerLibrary(library: DeviceStickerLibrary): Promise<void> {
+  await withDb(async (db) => {
+    const tx = db.transaction(STICKERS, "readwrite");
+    tx.objectStore(STICKERS).put(
+      {
+        stickers: library.stickers,
+        categories: [...new Set(library.categories.map((name) => name.trim()).filter(Boolean))],
+      },
+      "library",
+    );
     await txDone(tx);
   });
 }

@@ -1,4 +1,5 @@
-import { decodeAudio, playSfx } from "./audio";
+import { decodeAudio } from "./audio";
+import { librarySound, remapOldSfxId, soundFileUrl } from "./sound-library";
 import { clipAudioGain, projectDuration, renderProject, setAudioBuffer } from "./render";
 import type { Project, SfxId, Track } from "./types";
 
@@ -68,10 +69,9 @@ export async function exportProjectVideo(
 
   for (const track of project.tracks.filter((item) => item.kind === "voice" || item.kind === "sfx")) {
     for (const clip of track.clips) {
-      if (clip.sfxId && clip.sfxId !== "custom") {
-        playSfx(audioCtx, clip.sfxId, audioCtx.currentTime + clip.start, mix);
-      } else if (clip.audioSrc) {
-        await scheduleClipAudio(audioCtx, mix, track, clip, scheduled);
+      const src = clip.audioSrc || libraryAudioSrc(clip.sfxId);
+      if (src) {
+        await scheduleClipAudio(audioCtx, mix, track, { ...clip, audioSrc: src }, scheduled);
       }
     }
   }
@@ -128,7 +128,13 @@ export async function exportProjectVideo(
   return { blob, filename: `${safe}.${ext}` };
 }
 
+function libraryAudioSrc(id: SfxId | undefined): string | undefined {
+  const mapped = remapOldSfxId(id);
+  const sound = mapped ? librarySound(mapped) : undefined;
+  return sound ? soundFileUrl(sound.file) : undefined;
+}
+
 export function sfxLabel(id: SfxId | undefined): string {
   if (!id || id === "custom") return "Custom sound";
-  return id;
+  return librarySound(id)?.name ?? id;
 }

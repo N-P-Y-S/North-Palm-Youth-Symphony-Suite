@@ -21,8 +21,8 @@
         document.documentElement.dataset.theme = "dark";
       }
     </script>
-    <script type="module" crossorigin src="./assets/index-BHc35KRU.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-BF-BetU_.css">
+    <script type="module" crossorigin src="./assets/index-D-v8jXPT.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-Ctpb2cU2.css">
   </head>
   <body>
     <div id="homeScreen" class="home-screen" data-testid="home-screen">
@@ -139,6 +139,7 @@
             <button type="button" class="tab active" data-tab="library" data-testid="tab-library">Library</button>
             <button type="button" class="tab" data-tab="draw" data-testid="tab-draw">Draw</button>
             <button type="button" class="tab" data-tab="photos" data-testid="tab-photos">Photos</button>
+            <button type="button" class="tab" data-tab="stickers" data-testid="tab-stickers">Stickers</button>
             <button type="button" class="tab" data-tab="sounds" data-testid="tab-sounds">Sounds</button>
             <button type="button" class="tab" data-tab="soundtrack" data-testid="tab-soundtrack">Soundtrack</button>
           </div>
@@ -176,14 +177,24 @@
             <div id="photoGrid" class="asset-grid"></div>
           </section>
 
+          <section class="tab-panel" data-panel="stickers">
+            <p class="hint">Tap a sticker to put it on the stage, or drag it onto the preview. Stickers keep their see-through background.</p>
+            <div id="stickerEmpty" class="hint" data-testid="sticker-empty">No stickers yet. Tap Import sticker to add your own.</div>
+            <div id="stickerFolders" class="sfx-folders" data-testid="sticker-folders"></div>
+            <label class="file-btn wide" data-testid="import-sticker-label">
+              Import sticker
+              <input id="stickerUpload" type="file" accept="image/png,image/webp,image/gif,image/svg+xml,.png,.webp,.gif,.svg" hidden data-testid="sticker-upload" />
+            </label>
+          </section>
+
           <section class="tab-panel" data-panel="sounds">
-            <p class="hint">Sound Effects only. Preview a cartoon SFX, then add it at the playhead.</p>
-            <div id="sfxList" class="sfx-list"></div>
+            <p class="hint">Tap a folder to open it. Play a sound, then add it at the playhead or drag it onto the timeline.</p>
+            <div id="sfxList" class="sfx-folders" data-testid="sfx-folders"></div>
             <h2>Custom sound effects</h2>
-            <div id="customSfxList" class="sfx-list" data-testid="custom-sfx-list"></div>
-            <label class="file-btn wide">
+            <p class="hint">Your own sounds stay on this device and show up in the folders above.</p>
+            <label class="file-btn wide" data-testid="upload-sfx-label">
               Upload custom sound effect
-              <input id="sfxUpload" type="file" accept="audio/*" hidden />
+              <input id="sfxUpload" type="file" accept="audio/*" hidden data-testid="sfx-upload" />
             </label>
           </section>
 
@@ -460,6 +471,78 @@
       </div>
     </div>
 
+    <div id="stickerUploadModal" class="modal hidden" data-testid="sticker-upload-modal">
+      <div class="modal-card">
+        <h1>Add this sticker</h1>
+        <label>Name
+          <input id="stickerUploadName" type="text" data-testid="sticker-upload-name" />
+        </label>
+        <label>Category
+          <select id="stickerUploadCategory" data-testid="sticker-upload-category"></select>
+        </label>
+        <label id="stickerNewCategoryWrap" class="hidden">New category name
+          <input id="stickerNewCategory" type="text" data-testid="sticker-new-category" />
+        </label>
+        <div class="modal-actions">
+          <button type="button" id="stickerUploadSave" class="primary" data-testid="sticker-upload-save">Save sticker</button>
+          <button type="button" id="stickerUploadCancel" data-testid="sticker-upload-cancel">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="stickerEditModal" class="modal hidden" data-testid="sticker-edit-modal">
+      <div class="modal-card">
+        <h1>Edit sticker</h1>
+        <label>Name
+          <input id="stickerEditName" type="text" data-testid="sticker-edit-name" />
+        </label>
+        <label>Category
+          <select id="stickerEditCategory" data-testid="sticker-edit-category"></select>
+        </label>
+        <div class="modal-actions">
+          <button type="button" id="stickerEditSave" class="primary" data-testid="sticker-edit-save">Save</button>
+          <button type="button" id="stickerEditDelete" class="danger" data-testid="sticker-edit-delete">Delete sticker</button>
+          <button type="button" id="stickerEditCancel">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="sfxUploadModal" class="modal hidden" data-testid="sfx-upload-modal">
+      <div class="modal-card">
+        <h1>Add this sound</h1>
+        <label>Name
+          <input id="sfxUploadName" type="text" data-testid="sfx-upload-name" />
+        </label>
+        <label>Category
+          <select id="sfxUploadCategory" data-testid="sfx-upload-category"></select>
+        </label>
+        <label id="sfxNewCategoryWrap" class="hidden">New category name
+          <input id="sfxNewCategory" type="text" data-testid="sfx-new-category" />
+        </label>
+        <div class="modal-actions">
+          <button type="button" id="sfxUploadSave" class="primary" data-testid="sfx-upload-save">Save sound</button>
+          <button type="button" id="sfxUploadCancel" data-testid="sfx-upload-cancel">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="sfxEditModal" class="modal hidden" data-testid="sfx-edit-modal">
+      <div class="modal-card">
+        <h1>Edit sound</h1>
+        <label>Name
+          <input id="sfxEditName" type="text" data-testid="sfx-edit-name" />
+        </label>
+        <label>Category
+          <select id="sfxEditCategory" data-testid="sfx-edit-category"></select>
+        </label>
+        <div class="modal-actions">
+          <button type="button" id="sfxEditSave" class="primary" data-testid="sfx-edit-save">Save</button>
+          <button type="button" id="sfxEditDelete" class="danger" data-testid="sfx-edit-delete">Delete sound</button>
+          <button type="button" id="sfxEditCancel">Cancel</button>
+        </div>
+      </div>
+    </div>
+
     <div id="settingsModal" class="modal hidden" data-testid="settings-modal">
       <div class="modal-card settings-card" id="settingsCard">
         <h1>Settings</h1>
@@ -482,6 +565,11 @@
           <p class="version-line" data-testid="settings-version">Artistry Animate v3.4</p>
           <a class="settings-legal-link" href="./privacy.html" data-testid="privacy-link">Privacy Policy</a>
           <a class="settings-legal-link" href="./terms.html" data-testid="terms-link">Terms of Use</a>
+          <div class="sound-credits" data-testid="sound-credits">
+            <h2>Sound credits</h2>
+            <p>The built-in sounds are free for anyone to use (CC0) from Freesound.org and BigSoundBank. No credit is required. These are the source pages:</p>
+            <ul id="soundCreditList" class="sound-credit-list"></ul>
+          </div>
         </section>
         <div class="modal-actions">
           <button type="button" id="resetShortcuts" data-testid="reset-shortcuts">Reset to Defaults</button>
