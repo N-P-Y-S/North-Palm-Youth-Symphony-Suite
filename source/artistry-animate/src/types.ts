@@ -79,6 +79,11 @@ export interface Asset {
   src: string;
   category?: string;
   frames?: string[];
+  frameFps?: number;
+  animated?: boolean;
+  source?: string;
+  license?: string;
+  originalName?: string;
   wiggleStrength?: number;
   mouthRig?: MouthRig;
 }

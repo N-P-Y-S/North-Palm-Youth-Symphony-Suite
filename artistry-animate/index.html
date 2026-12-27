@@ -21,8 +21,8 @@
         document.documentElement.dataset.theme = "dark";
       }
     </script>
-    <script type="module" crossorigin src="./assets/index-DfvcsG0D.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-pGOQ4AmG.css">
+    <script type="module" crossorigin src="./assets/index-D7l7yFmk.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-my4z_FBD.css">
   </head>
   <body>
     <div id="homeScreen" class="home-screen" data-testid="home-screen">
@@ -181,10 +181,13 @@
             <p class="hint">Tap a sticker to put it on the stage, or drag it onto the preview. Stickers keep their see-through background.</p>
             <div id="stickerEmpty" class="hint" data-testid="sticker-empty">No stickers yet. Tap Import sticker to add your own.</div>
             <div id="stickerFolders" class="sfx-folders" data-testid="sticker-folders"></div>
-            <label class="file-btn wide" data-testid="import-sticker-label">
-              Import sticker
-              <input id="stickerUpload" type="file" accept="image/png,image/webp,image/gif,image/svg+xml,.png,.webp,.gif,.svg" hidden data-testid="sticker-upload" />
-            </label>
+            <div class="sticker-actions">
+              <label class="file-btn wide" data-testid="import-sticker-label">
+                Import sticker
+                <input id="stickerUpload" type="file" accept="image/png,image/webp,image/gif,image/svg+xml,.png,.webp,.gif,.svg" hidden data-testid="sticker-upload" />
+              </label>
+              <button type="button" id="searchFreeStickers" class="wide" data-testid="search-free-stickers">Search free stickers</button>
+            </div>
           </section>
 
           <section class="tab-panel" data-panel="sounds">
@@ -540,6 +543,23 @@
       </div>
     </div>
 
+    <div id="stickerSearchModal" class="modal hidden" data-testid="sticker-search-modal">
+      <div class="modal-card sticker-search-card">
+        <h1>Search free stickers</h1>
+        <label>Search
+          <input id="stickerSearchInput" type="search" placeholder="happy, sad, ambulance…" data-testid="sticker-search-input" />
+        </label>
+        <button type="button" id="stickerSearchGo" class="primary" data-testid="sticker-search-go">Search</button>
+        <div id="stickerSourceChips" class="sticker-source-chips" data-testid="sticker-source-chips"></div>
+        <p id="stickerSearchStatus" class="hint" data-testid="sticker-search-status">Type a word, then tap Search.</p>
+        <div id="stickerSearchGrid" class="sticker-search-grid" data-testid="sticker-search-grid"></div>
+        <div class="modal-actions">
+          <button type="button" id="stickerSearchMore" class="hidden" data-testid="sticker-search-more">Load more</button>
+          <button type="button" id="stickerSearchClose" data-testid="sticker-search-close">Close</button>
+        </div>
+      </div>
+    </div>
+
     <div id="stickerUploadModal" class="modal hidden" data-testid="sticker-upload-modal">
       <div class="modal-card">
         <h1>Add this sticker</h1>
@@ -638,6 +658,12 @@
             <h2>Sound credits</h2>
             <p>The built-in sounds are free for anyone to use (CC0) from Freesound.org and BigSoundBank. No credit is required. These are the source pages:</p>
             <ul id="soundCreditList" class="sound-credit-list"></ul>
+          </div>
+          <div class="sound-credits" data-testid="sticker-credits">
+            <h2>Sticker credits</h2>
+            <p id="stickerCreditEmpty">Free stickers you import will be listed here with their license.</p>
+            <ul id="stickerCreditList" class="sound-credit-list"></ul>
+            <button type="button" id="copyStickerCredits" data-testid="copy-sticker-credits">Copy credit line for YouTube description</button>
           </div>
         </section>
         <div class="modal-actions">

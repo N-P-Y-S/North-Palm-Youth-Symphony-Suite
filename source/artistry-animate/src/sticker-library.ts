@@ -5,6 +5,13 @@ export interface LibrarySticker {
   name: string;
   category: string;
   src: string;
+  frames?: string[];
+  frameFps?: number;
+  animated?: boolean;
+  source?: string;
+  license?: string;
+  originalName?: string;
+  iconId?: string;
 }
 
 /** Built-in sticker packs can be added here later. The Stickers tab reads this list. */

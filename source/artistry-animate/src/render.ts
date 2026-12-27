@@ -9,6 +9,7 @@ import type { Asset, CameraState, Clip, MouthRig, Project, Track, Transform, Tra
 import { TRANSITION_SEC } from "./types";
 
 const imageCache = new Map<string, HTMLImageElement>();
+let stickerLiveAnimation = false;
 const audioBuffers = new Map<string, AudioBuffer>();
 
 export function getCachedImage(src: string): HTMLImageElement | null {
@@ -126,7 +127,9 @@ export function canvasToWorld(
 
 function assetFrame(asset: Asset, time: number): string {
   if (asset.frames && asset.frames.length > 0) {
-    const index = Math.floor(time * 8) % asset.frames.length;
+    const fps = asset.frameFps && asset.frameFps > 0 ? asset.frameFps : 8;
+    const clock = asset.animated && stickerLiveAnimation ? performance.now() / 1000 : time;
+    const index = Math.floor(clock * fps) % asset.frames.length;
     return asset.frames[index] ?? asset.src;
   }
   return asset.src;
@@ -429,7 +432,9 @@ export function renderProject(
   selectedClipId?: string | null,
   cameraMode = false,
   showAlignmentGhost = false,
+  liveAnimation = false,
 ): void {
+  stickerLiveAnimation = liveAnimation;
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
   if (canvas.width !== project.width) canvas.width = project.width;

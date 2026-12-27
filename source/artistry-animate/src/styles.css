@@ -1009,6 +1009,72 @@ input[type="text"], input[type="number"], select {
 }
 .sticker-card span { font-weight: 700; }
 .sticker-card button { min-width: 44px; min-height: 44px; }
+.sticker-actions { display: grid; gap: 8px; margin-top: 8px; }
+.sticker-search-card {
+  width: min(920px, calc(100vw - 24px));
+  max-height: min(88vh, 760px);
+  overflow: auto;
+}
+.sticker-source-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0;
+}
+.sticker-source-chips button {
+  min-height: 44px;
+  border-radius: 999px;
+  padding: 6px 12px;
+}
+.sticker-source-chips button.active {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: var(--accent);
+}
+.sticker-search-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: 10px;
+  margin-top: 8px;
+}
+.sticker-hit {
+  display: grid;
+  gap: 6px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 8px;
+  background: var(--card);
+}
+.sticker-hit img {
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: contain;
+  background:
+    linear-gradient(45deg, #d9e2ec 25%, transparent 25%) 0 0 / 12px 12px,
+    linear-gradient(-45deg, #d9e2ec 25%, transparent 25%) 0 6px / 12px 12px,
+    linear-gradient(45deg, transparent 75%, #d9e2ec 75%) 6px -6px / 12px 12px,
+    linear-gradient(-45deg, transparent 75%, #d9e2ec 75%) -6px 0 / 12px 12px,
+    #fff;
+  border-radius: 8px;
+}
+.sticker-hit strong {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.sticker-source-badge {
+  justify-self: start;
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+.sticker-hit button {
+  min-height: 44px;
+  width: 100%;
+}
 .sound-credits { margin-top: 16px; }
 .sound-credits h2 { margin-bottom: 6px; }
 .sound-credit-list {
