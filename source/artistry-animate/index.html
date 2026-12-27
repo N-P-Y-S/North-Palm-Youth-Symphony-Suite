@@ -93,10 +93,10 @@
           <div class="menu-wrap">
             <button type="button" id="btnFile" data-testid="file-menu">File ▾</button>
             <div id="fileMenu" class="file-menu hidden" data-testid="file-dropdown">
-              <button type="button" id="menuSave" data-testid="menu-save">Save Current Project</button>
+              <button type="button" id="menuSave" class="save-action" data-testid="menu-save">Save Current Project</button>
               <div class="menu-cloud-group" data-testid="menu-cloud-group">
                 <p class="menu-cloud-label">Cloud</p>
-                <button type="button" id="menuCloudSave" data-testid="menu-cloud-save">Save to Cloud</button>
+                <button type="button" id="menuCloudSave" class="save-action" data-testid="menu-cloud-save">Save to Cloud</button>
                 <button type="button" id="menuCloudOpen" data-testid="menu-cloud-open">Open from Cloud</button>
                 <button type="button" id="menuCloudSync" data-testid="menu-cloud-sync">Sync now</button>
               </div>
@@ -137,6 +137,7 @@
             <button type="button" class="tab active" data-tab="library" data-testid="tab-library">Library</button>
             <button type="button" class="tab" data-tab="draw" data-testid="tab-draw">Draw</button>
             <button type="button" class="tab" data-tab="photos" data-testid="tab-photos">Photos</button>
+            <button type="button" class="tab" data-tab="stickers" data-testid="tab-stickers">Stickers</button>
             <button type="button" class="tab" data-tab="sounds" data-testid="tab-sounds">Sounds</button>
             <button type="button" class="tab" data-tab="soundtrack" data-testid="tab-soundtrack">Soundtrack</button>
           </div>
@@ -174,14 +175,24 @@
             <div id="photoGrid" class="asset-grid"></div>
           </section>
 
+          <section class="tab-panel" data-panel="stickers">
+            <p class="hint">Tap a sticker to put it on the stage, or drag it onto the preview. Stickers keep their see-through background.</p>
+            <div id="stickerEmpty" class="hint" data-testid="sticker-empty">No stickers yet. Tap Import sticker to add your own.</div>
+            <div id="stickerFolders" class="sfx-folders" data-testid="sticker-folders"></div>
+            <label class="file-btn wide" data-testid="import-sticker-label">
+              Import sticker
+              <input id="stickerUpload" type="file" accept="image/png,image/webp,image/gif,image/svg+xml,.png,.webp,.gif,.svg" hidden data-testid="sticker-upload" />
+            </label>
+          </section>
+
           <section class="tab-panel" data-panel="sounds">
-            <p class="hint">Sound Effects only. Preview a cartoon SFX, then add it at the playhead.</p>
-            <div id="sfxList" class="sfx-list"></div>
+            <p class="hint">Tap a folder to open it. Play a sound, then add it at the playhead or drag it onto the timeline.</p>
+            <div id="sfxList" class="sfx-folders" data-testid="sfx-folders"></div>
             <h2>Custom sound effects</h2>
-            <div id="customSfxList" class="sfx-list" data-testid="custom-sfx-list"></div>
-            <label class="file-btn wide">
+            <p class="hint">Your own sounds stay on this device and show up in the folders above.</p>
+            <label class="file-btn wide" data-testid="upload-sfx-label">
               Upload custom sound effect
-              <input id="sfxUpload" type="file" accept="audio/*" hidden />
+              <input id="sfxUpload" type="file" accept="audio/*" hidden data-testid="sfx-upload" />
             </label>
           </section>
 
@@ -247,7 +258,7 @@
             </div>
             <div id="runPanel" class="run-panel" hidden data-testid="run-panel">
               <div class="run-switch-row">
-                <span class="run-switch-label">Run</span>
+                <span class="run-switch-label">Add Run</span>
                 <button type="button" id="runSwitch" class="ios-switch" role="switch" aria-checked="false" data-testid="run-switch">
                   <span class="ios-switch-knob"></span>
                 </button>
@@ -263,7 +274,7 @@
                   <input id="runBounce" type="checkbox" data-testid="run-bounce" />
                   Bounce
                 </label>
-                <p class="hint run-hint">Tap + to copy this drawing, then redraw the arms and legs. Move the playhead to the end of this piece, then drag and resize him. He glides there while the poses flip.</p>
+                <p class="hint run-hint">Tap + to copy this drawing, then redraw the arms and legs. The poses flip while he follows the same keyframe path.</p>
               </div>
             </div>
             <div id="keyframePanel">
@@ -307,6 +318,16 @@
               <path d="M12 3.4v17.2" />
             </svg>
           </button>
+          <button type="button" id="btnToggleLock" class="timeline-icon-btn" data-testid="toggle-lock" title="Lock track" aria-label="Lock track" disabled>
+            <svg id="lockIconOpen" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="M8 11V8.2a4 4 0 0 1 7.6-1.7" />
+              <rect x="5" y="11" width="14" height="9" rx="2" />
+            </svg>
+            <svg id="lockIconClosed" class="hidden" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="M8 11V8a4 4 0 0 1 8 0v3" />
+              <rect x="5" y="11" width="14" height="9" rx="2" />
+            </svg>
+          </button>
           <label>Zoom <input id="timelineZoom" type="range" min="40" max="160" value="80" /></label>
         </div>
         <div class="timeline-scroll" id="timelineScroll">
@@ -319,11 +340,13 @@
     <div id="drawStudio" class="studio hidden" data-testid="draw-studio">
       <div class="studio-card">
         <header class="studio-head">
-          <h1>Drawing Studio</h1>
+          <h1 id="studioTitle">Drawing Studio</h1>
           <p id="runPoseBanner" class="run-pose-banner hidden" data-testid="run-pose-banner">Drawing a run pose</p>
           <div class="studio-head-actions">
-            <button type="button" id="newImage" data-testid="new-image">New Image</button>
-            <div class="menu-wrap">
+            <button type="button" id="poseDone" class="run-btn pose-only hidden" data-testid="pose-done">Done</button>
+            <button type="button" id="poseCancel" class="pose-only hidden" data-testid="pose-cancel">Cancel</button>
+            <button type="button" id="newImage" class="pose-hide" data-testid="new-image">New Image</button>
+            <div class="menu-wrap pose-hide">
               <button type="button" id="btnStudioExport" data-testid="studio-export-btn">Export Image</button>
               <div id="studioExportMenu" class="file-menu hidden" data-testid="studio-export-menu">
                 <button type="button" data-studio-export="jpeg" data-testid="studio-export-jpeg">Export JPEG</button>
@@ -331,7 +354,7 @@
                 <button type="button" data-studio-export="transparent" data-testid="studio-export-transparent">Export Transparent PNG</button>
               </div>
             </div>
-            <button type="button" id="closeStudio" data-testid="close-studio">Close</button>
+            <button type="button" id="closeStudio" class="pose-hide" data-testid="close-studio">Close</button>
           </div>
         </header>
         <div class="studio-body">
@@ -351,8 +374,8 @@
             <div class="draw-tools">
               <button type="button" id="toolPen" class="active" data-testid="tool-pen">Pen</button>
               <button type="button" id="toolEraser" data-testid="tool-eraser">Eraser</button>
-              <button type="button" id="toolFill" data-testid="tool-fill">Fill / Bucket</button>
-              <button type="button" id="toolMouth" data-testid="tool-mouth">Highlight Mouth</button>
+              <button type="button" id="toolFill" class="pose-hide" data-testid="tool-fill">Fill / Bucket</button>
+              <button type="button" id="toolMouth" class="pose-hide mouth-btn" data-testid="tool-mouth">Highlight Mouth</button>
             </div>
             <div class="draw-tools studio-history">
               <button type="button" id="drawUndo" data-testid="draw-undo" disabled>Undo</button>
@@ -383,20 +406,20 @@
             </div>
             <label class="check"><input id="pressureToggle" type="checkbox" checked data-testid="pressure-toggle" /> Pressure (stylus)</label>
             <label class="check"><input id="onionToggle" type="checkbox" /> Onion skin</label>
-            <label class="check"><input id="drawWiggle" type="checkbox" /> Wiggle Lines</label>
-            <label class="wiggle-strength">Wiggle strength
+            <label class="check pose-hide"><input id="drawWiggle" type="checkbox" /> Wiggle Lines</label>
+            <label class="wiggle-strength pose-hide">Wiggle strength
               <span class="opacity-ends"><span>Subtle</span><span>Strong</span></span>
               <input id="drawWiggleStrength" type="range" min="0.5" max="4" step="0.1" value="1.8" data-testid="draw-wiggle-strength" />
             </label>
-            <div class="mouth-rig" data-testid="mouth-rig">
+            <div class="mouth-rig pose-hide" data-testid="mouth-rig">
               <h2>Mouth Rig</h2>
               <p class="hint">Circle the mouth, tap +, then add more talking shapes. Use Edit on a card to change that mouth in place.</p>
               <div class="draw-tools">
-                <button type="button" id="toolMouthJump" data-testid="highlight-mouth">Highlight Mouth</button>
-                <button type="button" id="saveMouthShape" class="primary" data-testid="save-mouth">+ Save Mouth</button>
-                <button type="button" id="addMouthShape" data-testid="add-mouth">Add additional mouth shape</button>
+                <button type="button" id="toolMouthJump" class="mouth-btn" data-testid="highlight-mouth">Highlight Mouth</button>
+                <button type="button" id="saveMouthShape" class="mouth-btn" data-testid="save-mouth">+ Save Mouth</button>
+                <button type="button" id="addMouthShape" class="mouth-btn" data-testid="add-mouth">Add additional mouth shape</button>
               </div>
-              <label class="file-btn wide" data-testid="import-mouths-label">
+              <label class="file-btn wide mouth-btn" data-testid="import-mouths-label">
                 Import Mouth Shapes
                 <input id="importMouthShapes" type="file" accept="image/png,image/webp,image/svg+xml,image/*" multiple hidden data-testid="import-mouths" />
               </label>
@@ -412,25 +435,82 @@
                   <input id="mouthScale" type="range" min="0.4" max="2" step="0.05" value="1" data-testid="mouth-scale" />
                 </label>
                 <div class="draw-tools">
-                  <button type="button" id="mouthResetTransform" data-testid="mouth-reset-transform">Reset</button>
-                  <button type="button" id="mouthApplyAll" data-testid="mouth-apply-all">Apply position to all mouths</button>
+                  <button type="button" id="mouthResetTransform" class="mouth-btn" data-testid="mouth-reset-transform">Reset</button>
+                  <button type="button" id="mouthApplyAll" class="mouth-btn" data-testid="mouth-apply-all">Apply position to all mouths</button>
                 </div>
               </div>
               <div id="mouthThumbs" class="mouth-thumbs" data-testid="mouth-thumbs"></div>
             </div>
-            <button type="button" id="saveRunPose" class="primary wide hidden" data-testid="save-run-pose">Save Run Pose</button>
-            <button type="button" id="saveDrawing" class="primary wide" data-testid="save-pose">Save to library</button>
-            <button type="button" id="overwriteDrawing" class="wide" data-testid="overwrite-pose">Overwrite selected library item</button>
-            <button type="button" id="loadFromLibrary" class="wide" data-testid="load-library">Load from library</button>
-            <label>Save as
-              <select id="saveKind">
+            <button type="button" id="saveRunPose" class="hidden" data-testid="save-run-pose" hidden>Save Run Pose</button>
+            <label class="pose-hide">Save as
+              <select id="saveKind" data-testid="save-kind">
                 <option value="pose">Character / Pose</option>
                 <option value="prop">Prop</option>
               </select>
             </label>
-            <input id="saveName" type="text" maxlength="40" placeholder="Name this drawing" />
-            <div id="studioLibrary" class="asset-grid studio-library"></div>
+            <label class="pose-hide">Folder
+              <select id="saveFolder" data-testid="save-folder"></select>
+            </label>
+            <label class="pose-hide">File name
+              <input id="saveName" type="text" maxlength="40" placeholder="Name this drawing" data-testid="save-name" />
+            </label>
+            <div class="save-library-row pose-hide">
+              <button type="button" id="saveDrawing" class="save-action save-library-btn" data-testid="save-pose">Save Character to Library</button>
+              <span id="librarySaveLight" class="save-light" data-testid="library-save-light" aria-hidden="true"></span>
+              <span id="librarySaveStatus" class="save-status" data-testid="library-save-status">Saved</span>
+            </div>
+            <button type="button" id="loadFromLibrary" class="wide pose-hide" data-testid="load-library">Load from library</button>
+            <button type="button" id="addLibraryFolder" class="pose-hide" data-testid="add-library-folder">Add New Folder</button>
+            <div id="studioLibrary" class="sfx-folders studio-library pose-hide" data-testid="studio-library"></div>
           </aside>
+        </div>
+      </div>
+    </div>
+
+    <div id="overwriteCharacterModal" class="modal hidden" data-testid="overwrite-character-modal">
+      <div class="modal-card">
+        <h1>Overwrite character?</h1>
+        <p>Do you want to overwrite your existing character?</p>
+        <div class="modal-actions">
+          <button type="button" id="overwriteCharacterYes" class="primary" data-testid="overwrite-character-yes">Yes</button>
+          <button type="button" id="overwriteCharacterNo" data-testid="overwrite-character-no">No</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="libraryFolderModal" class="modal hidden" data-testid="library-folder-modal">
+      <div class="modal-card">
+        <h1 id="libraryFolderModalTitle">Add New Folder</h1>
+        <label>Folder name
+          <input id="libraryFolderName" type="text" maxlength="40" data-testid="library-folder-name" />
+        </label>
+        <div class="modal-actions">
+          <button type="button" id="libraryFolderSave" class="primary" data-testid="library-folder-save">Save</button>
+          <button type="button" id="libraryFolderCancel" data-testid="library-folder-cancel">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="moveLibraryItemModal" class="modal hidden" data-testid="move-library-item-modal">
+      <div class="modal-card">
+        <h1>Move to folder</h1>
+        <label>Folder
+          <select id="moveLibraryFolder" data-testid="move-library-folder"></select>
+        </label>
+        <div class="modal-actions">
+          <button type="button" id="moveLibraryItemSave" class="primary" data-testid="move-library-item-save">Move</button>
+          <button type="button" id="moveLibraryItemCancel" data-testid="move-library-item-cancel">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="deleteLibraryFolderModal" class="modal hidden" data-testid="delete-library-folder-modal">
+      <div class="modal-card">
+        <h1>Delete folder?</h1>
+        <p id="deleteLibraryFolderText">Drawings in this folder will move back to their usual folder.</p>
+        <div class="modal-actions">
+          <button type="button" id="deleteLibraryFolderYes" class="danger" data-testid="delete-library-folder-yes">Delete</button>
+          <button type="button" id="deleteLibraryFolderNo" data-testid="delete-library-folder-no">Cancel</button>
         </div>
       </div>
     </div>
@@ -458,6 +538,78 @@
       </div>
     </div>
 
+    <div id="stickerUploadModal" class="modal hidden" data-testid="sticker-upload-modal">
+      <div class="modal-card">
+        <h1>Add this sticker</h1>
+        <label>Name
+          <input id="stickerUploadName" type="text" data-testid="sticker-upload-name" />
+        </label>
+        <label>Category
+          <select id="stickerUploadCategory" data-testid="sticker-upload-category"></select>
+        </label>
+        <label id="stickerNewCategoryWrap" class="hidden">New category name
+          <input id="stickerNewCategory" type="text" data-testid="sticker-new-category" />
+        </label>
+        <div class="modal-actions">
+          <button type="button" id="stickerUploadSave" class="primary" data-testid="sticker-upload-save">Save sticker</button>
+          <button type="button" id="stickerUploadCancel" data-testid="sticker-upload-cancel">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="stickerEditModal" class="modal hidden" data-testid="sticker-edit-modal">
+      <div class="modal-card">
+        <h1>Edit sticker</h1>
+        <label>Name
+          <input id="stickerEditName" type="text" data-testid="sticker-edit-name" />
+        </label>
+        <label>Category
+          <select id="stickerEditCategory" data-testid="sticker-edit-category"></select>
+        </label>
+        <div class="modal-actions">
+          <button type="button" id="stickerEditSave" class="primary" data-testid="sticker-edit-save">Save</button>
+          <button type="button" id="stickerEditDelete" class="danger" data-testid="sticker-edit-delete">Delete sticker</button>
+          <button type="button" id="stickerEditCancel">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="sfxUploadModal" class="modal hidden" data-testid="sfx-upload-modal">
+      <div class="modal-card">
+        <h1>Add this sound</h1>
+        <label>Name
+          <input id="sfxUploadName" type="text" data-testid="sfx-upload-name" />
+        </label>
+        <label>Category
+          <select id="sfxUploadCategory" data-testid="sfx-upload-category"></select>
+        </label>
+        <label id="sfxNewCategoryWrap" class="hidden">New category name
+          <input id="sfxNewCategory" type="text" data-testid="sfx-new-category" />
+        </label>
+        <div class="modal-actions">
+          <button type="button" id="sfxUploadSave" class="primary" data-testid="sfx-upload-save">Save sound</button>
+          <button type="button" id="sfxUploadCancel" data-testid="sfx-upload-cancel">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="sfxEditModal" class="modal hidden" data-testid="sfx-edit-modal">
+      <div class="modal-card">
+        <h1>Edit sound</h1>
+        <label>Name
+          <input id="sfxEditName" type="text" data-testid="sfx-edit-name" />
+        </label>
+        <label>Category
+          <select id="sfxEditCategory" data-testid="sfx-edit-category"></select>
+        </label>
+        <div class="modal-actions">
+          <button type="button" id="sfxEditSave" class="primary" data-testid="sfx-edit-save">Save</button>
+          <button type="button" id="sfxEditDelete" class="danger" data-testid="sfx-edit-delete">Delete sound</button>
+          <button type="button" id="sfxEditCancel">Cancel</button>
+        </div>
+      </div>
+    </div>
+
     <div id="settingsModal" class="modal hidden" data-testid="settings-modal">
       <div class="modal-card settings-card" id="settingsCard">
         <h1>Settings</h1>
@@ -480,6 +632,11 @@
           <p class="version-line" data-testid="settings-version">Artistry Animate v3.4</p>
           <a class="settings-legal-link" href="./privacy.html" data-testid="privacy-link">Privacy Policy</a>
           <a class="settings-legal-link" href="./terms.html" data-testid="terms-link">Terms of Use</a>
+          <div class="sound-credits" data-testid="sound-credits">
+            <h2>Sound credits</h2>
+            <p>The built-in sounds are free for anyone to use (CC0) from Freesound.org and BigSoundBank. No credit is required. These are the source pages:</p>
+            <ul id="soundCreditList" class="sound-credit-list"></ul>
+          </div>
         </section>
         <div class="modal-actions">
           <button type="button" id="resetShortcuts" data-testid="reset-shortcuts">Reset to Defaults</button>
@@ -530,6 +687,21 @@
           <button type="button" id="conflictOpenNewer" class="primary" data-testid="conflict-open-newer">Open the newer one</button>
           <button type="button" id="conflictKeepCopy" data-testid="conflict-keep-copy">Keep mine as a copy</button>
           <button type="button" id="conflictCancel">Not now</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="itemContextMenu" class="item-context-menu hidden" role="menu" data-testid="item-context-menu"></div>
+    <input id="replaceImageInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml" hidden />
+    <input id="replaceAudioInput" type="file" accept="audio/*" hidden />
+    <div id="replaceSoundModal" class="modal hidden" data-testid="replace-sound-modal">
+      <div class="modal-card replace-sound-card">
+        <h1>Replace sound</h1>
+        <p class="hint">The new sound keeps this clip’s start time.</p>
+        <div id="replaceSoundList" class="replace-sound-list" data-testid="replace-sound-list"></div>
+        <div class="modal-actions">
+          <button type="button" id="replaceSoundUpload" data-testid="replace-sound-upload">Upload a file</button>
+          <button type="button" id="replaceSoundCancel">Cancel</button>
         </div>
       </div>
     </div>

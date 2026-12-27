@@ -1,4 +1,4 @@
-import { STARTER_SFX, MicMeter, decodeAudio, paintWaveform, playSfx } from "./audio";
+import { MicMeter, decodeAudio, paintWaveform } from "./audio";
 import { CloudUi } from "./cloud-ui";
 import {
   deleteFolder,
@@ -6,8 +6,12 @@ import {
   listFolders,
   listProjectSummaries,
   loadProjectById,
+  loadSoundLibrary,
+  loadStickerLibrary,
   saveFolder,
   saveProject,
+  saveSoundLibrary,
+  saveStickerLibrary,
 } from "./db";
 import { hexToHsv, hsvToHex, paintColorWheel, pickWheelColor } from "./color-wheel";
 import { DrawingPad } from "./drawing";
@@ -27,13 +31,19 @@ import {
   upsertTransformKeyframe,
 } from "./keyframes";
 import {
-  applyRunDrag,
-  clipPoseTransform,
   defaultRunCycle,
-  runTransformAt,
   splitRunCycle,
   syncTouchingStarts,
 } from "./run";
+import {
+  assetsInLibraryFolder,
+  CHARACTERS_FOLDER,
+  defaultLibraryFolder,
+  isBuiltInLibraryFolder,
+  libraryFolderNames,
+  normalizeLibraryFolders,
+  PROPS_FOLDER,
+} from "./library-folders";
 import { migrateProject } from "./migrate";
 import {
   canAddTrack,
@@ -87,9 +97,26 @@ import {
   talksWithOf,
   voiceTrackLabel,
 } from "./talks-with";
+import {
+  LIBRARY_SOUNDS,
+  MY_SOUNDS,
+  SOUND_CATEGORIES,
+  librarySound,
+  remapOldSfxId,
+  soundFileUrl,
+} from "./sound-library";
+import { BUILTIN_STICKERS, MY_STICKERS, STICKER_CATEGORIES, type LibrarySticker } from "./sticker-library";
 import { attachScrollSlider, syncAllScrollSliders } from "./scroll-slider";
 import { makeWiggleFrames } from "./stick";
 import { trimClipEnd, trimClipStart } from "./clip-trim";
+import {
+  contextMenuActions,
+  duplicateAudioClip,
+  duplicateVisualClip,
+  itemMenuKind,
+  replaceClipAudio,
+  replaceClipImage,
+} from "./item-actions";
 import { clampWiggleStrength, DEFAULT_WIGGLE_STRENGTH } from "./wiggle";
 import type {
   Aspect,
@@ -159,6 +186,13 @@ export function startApp(): void {
   let selectedAssetId: string | null = null;
   let selectedClipId: string | null = null;
   let selectedTrackId: string | null = null;
+  let contextClipId: string | null = null;
+  let replaceClipId: string | null = null;
+  let itemPressTimer = 0;
+  let itemPress: { x: number; y: number; pointerId: number } | null = null;
+  let itemPressOpened = false;
+  let lastItemTap: { t: number; x: number; y: number } | null = null;
+  let lastMenuOpenAt = 0;
   let pxPerSec = 80;
   let timelineCssWidth = 900;
   let timelineCssHeight = 200;
@@ -166,6 +200,13 @@ export function startApp(): void {
   let cameraMode = false;
   let currentInterp: Interp = "smooth";
   let editingAssetId: string | null = null;
+  let penSize = 8;
+  let eraserSize = 16;
+  let savedArtRevision: number | null = null;
+  const openLibraryFolders = new Set<string>();
+  let libraryFolderEdit: string | null = null;
+  let movingLibraryAssetId: string | null = null;
+  let deletingLibraryFolder: string | null = null;
   let view: "home" | "editor" = "home";
   let folders: Folder[] = [];
   let activeFolderId: string | "all" = "all";
@@ -183,6 +224,17 @@ export function startApp(): void {
   let recorder: MediaRecorder | null = null;
   let recordedChunks: Blob[] = [];
   let previewAudio: HTMLAudioElement | null = null;
+  let previewingSoundId: string | null = null;
+  let deviceSounds: CustomSfx[] = [];
+  let deviceCategories: string[] = [];
+  const openSoundFolders = new Set<string>();
+  let pendingSfxUpload: { src: string; duration: number; fileName: string } | null = null;
+  let editingCustomSfxId: string | null = null;
+  let deviceStickers: LibrarySticker[] = [];
+  let deviceStickerCategories: string[] = [];
+  const openStickerFolders = new Set<string>();
+  let pendingStickerUpload: { src: string; fileName: string } | null = null;
+  let editingStickerId: string | null = null;
   let runPoseEdit: { clipId: string; poseIndex: number } | null = null;
 
   const stageDrag = {
@@ -313,7 +365,10 @@ export function startApp(): void {
   function setProject(next: Project, openEditor = true): void {
     pause();
     normalizeTalksWith(next);
+    normalizeLibraryFolders(next);
     project = next;
+    rememberProjectSounds();
+    rememberProjectStickers();
     time = 0;
     selectedClipId = null;
     selectedTrackId = project.tracks[0]?.id ?? null;
@@ -341,17 +396,10 @@ export function startApp(): void {
   }
 
   function itemTransform(clip: Clip, at = time): Transform {
-    if (clip.run?.enabled) return runTransformAt(clip, at, false);
-    return clipPoseTransform(clip, at);
+    return transformAt(clip, at);
   }
 
   function recordItemTransform(clip: Clip, next: Transform): void {
-    if (clip.run?.enabled) {
-      applyRunDrag(clip, time, next);
-      const hit = findClip(project, clip.id);
-      if (hit) syncTouchingStarts(hit.track);
-      return;
-    }
     upsertTransformKeyframe(clip, time, next, currentInterp);
   }
 
@@ -366,7 +414,6 @@ export function startApp(): void {
       const src = characterDrawingSrc(clip);
       if (src) clip.run.poses = [{ id: uid("run"), src }];
     }
-    if (!clip.run.endTransform) clip.run.endTransform = { ...itemTransform(clip, clip.start) };
     return clip.run;
   }
 
@@ -450,9 +497,14 @@ export function startApp(): void {
         : asset.src;
     const loadSrc = run.poses[poseIndex]?.src ?? onionSrc;
     $("drawStudio").classList.remove("hidden");
+    $("drawStudio").classList.add("pose-mode");
+    $("studioTitle").textContent = `Draw Running Pose ${poseIndex + 1}`;
     $("runPoseBanner").classList.remove("hidden");
-    $("runPoseBanner").textContent = `Redraw run pose ${poseIndex + 1}. The previous pose is the faint onion skin.`;
-    $("saveRunPose").classList.remove("hidden");
+    $("runPoseBanner").textContent = "The previous pose is the faint onion skin. Face and mouth stay in place.";
+    $("poseDone").classList.remove("hidden");
+    $("poseCancel").classList.remove("hidden");
+    pad.setTool("pen");
+    pad.showMouthGuide = false;
     void pad.loadFromSrc(loadSrc, asset.mouthRig ? { region: asset.mouthRig.region, shapes: asset.mouthRig.shapes } : null).then(() => {
       pad.lastSavedSrc = pad.toDataUrl();
       pad.setOnion(onionSrc, true);
@@ -465,10 +517,14 @@ export function startApp(): void {
 
   function closeRunPoseStudio(): void {
     runPoseEdit = null;
+    pad.showMouthGuide = true;
     pad.setOnion(null, false);
     input("onionToggle").checked = false;
     $("runPoseBanner").classList.add("hidden");
-    $("saveRunPose").classList.add("hidden");
+    $("poseDone").classList.add("hidden");
+    $("poseCancel").classList.add("hidden");
+    $("drawStudio").classList.remove("pose-mode");
+    $("studioTitle").textContent = "Drawing Studio";
     $("drawStudio").classList.add("hidden");
     document.querySelectorAll(".tab").forEach((el) => el.classList.remove("active"));
     document.querySelector('.tab[data-tab="library"]')?.classList.add("active");
@@ -495,7 +551,7 @@ export function startApp(): void {
       clip = makeClip({
         name: "Camera",
         start: 0,
-        duration: Math.max(duration(), 8),
+        duration: Math.max(duration(), 2),
         transform: defaultTransform(project),
         cameraKeyframes: [{ t: 0, camera: defaultCamera(), interp: "smooth" }],
       });
@@ -531,18 +587,152 @@ export function startApp(): void {
     const poseGrid = $("poseGrid");
     const propGrid = $("propGrid");
     const photoGrid = $("photoGrid");
-    const studioLibrary = $("studioLibrary");
     poseGrid.innerHTML = "";
     propGrid.innerHTML = "";
     photoGrid.innerHTML = "";
-    studioLibrary.innerHTML = "";
     for (const asset of project.assets) {
       const card = makeAssetCard(asset);
       if (asset.kind === "pose") poseGrid.append(card);
       else if (asset.kind === "photo") photoGrid.append(card);
-      else propGrid.append(card);
-      if (asset.kind !== "photo") studioLibrary.append(makeAssetCard(asset, true));
+      else if (asset.kind !== "sticker") propGrid.append(card);
     }
+    renderStudioLibrary();
+  }
+
+  function fillFolderSelect(selectEl: HTMLSelectElement, selected: string, kind: "pose" | "prop"): void {
+    const fallback = kind === "prop" ? PROPS_FOLDER : CHARACTERS_FOLDER;
+    const names = libraryFolderNames(project);
+    selectEl.innerHTML = "";
+    for (const name of names) {
+      const option = document.createElement("option");
+      option.value = name;
+      option.textContent = name;
+      selectEl.append(option);
+    }
+    selectEl.value = names.includes(selected) ? selected : fallback;
+  }
+
+  function syncSaveFolderChoices(): void {
+    const kind = select("saveKind").value === "prop" ? "prop" : "pose";
+    const current = select("saveFolder").value;
+    const fallback = kind === "prop" ? PROPS_FOLDER : CHARACTERS_FOLDER;
+    const keepCustom = current && !isBuiltInLibraryFolder(current);
+    fillFolderSelect(select("saveFolder"), keepCustom ? current : fallback, kind);
+  }
+
+  function refreshLibrarySaveLight(): void {
+    const saved = savedArtRevision !== null && savedArtRevision === pad.artRevision && Boolean(editingAssetId);
+    $("librarySaveLight").classList.toggle("on", saved);
+    $("librarySaveStatus").classList.toggle("on", saved);
+  }
+
+  function markLibraryDrawingSaved(): void {
+    savedArtRevision = pad.artRevision;
+    refreshLibrarySaveLight();
+  }
+
+  function applyActiveToolSize(): void {
+    if (pad.currentTool === "pen") pad.size = penSize;
+    if (pad.currentTool === "eraser") pad.size = eraserSize;
+  }
+
+  function syncToolSizeButtons(): void {
+    $("penSizes").querySelectorAll("button").forEach((item) => {
+      item.classList.toggle("active", Number((item as HTMLButtonElement).dataset.size) === penSize);
+    });
+    $("eraserSizes").querySelectorAll("button").forEach((item) => {
+      item.classList.toggle("active", Number((item as HTMLButtonElement).dataset.size) === eraserSize);
+    });
+  }
+
+  function renderStudioLibrary(): void {
+    const studioLibrary = $("studioLibrary");
+    releaseNameScrolls(studioLibrary);
+    studioLibrary.innerHTML = "";
+    normalizeLibraryFolders(project);
+    syncSaveFolderChoices();
+    for (const folderName of libraryFolderNames(project)) {
+      const items = assetsInLibraryFolder(project.assets, folderName);
+      const folder = document.createElement("div");
+      folder.className = "sfx-folder";
+      folder.dataset.testid = `library-folder-${folderName}`;
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = "sfx-folder-toggle";
+      toggle.dataset.testid = `library-folder-toggle-${folderName}`;
+      const open = openLibraryFolders.has(folderName);
+      toggle.setAttribute("aria-expanded", open ? "true" : "false");
+      const count = document.createElement("span");
+      count.className = "sfx-folder-count";
+      count.textContent = String(items.length);
+      toggle.append(makeScrollName(folderName, "sfx-folder-name", toggle), count);
+      toggle.addEventListener("click", () => {
+        if (toggle.dataset.swiped === "1") {
+          toggle.dataset.swiped = "";
+          return;
+        }
+        if (openLibraryFolders.has(folderName)) openLibraryFolders.delete(folderName);
+        else openLibraryFolders.add(folderName);
+        renderStudioLibrary();
+      });
+      folder.append(toggle);
+      if (open) {
+        const body = document.createElement("div");
+        body.className = "sfx-folder-body";
+        if (!isBuiltInLibraryFolder(folderName)) {
+          const actions = document.createElement("div");
+          actions.className = "studio-folder-actions";
+          const rename = document.createElement("button");
+          rename.type = "button";
+          rename.textContent = "Rename";
+          rename.dataset.testid = `rename-library-folder-${folderName}`;
+          rename.addEventListener("click", () => openLibraryFolderModal(folderName));
+          const remove = document.createElement("button");
+          remove.type = "button";
+          remove.textContent = "Delete";
+          remove.dataset.testid = `delete-library-folder-${folderName}`;
+          remove.addEventListener("click", () => {
+            deletingLibraryFolder = folderName;
+            $("deleteLibraryFolderText").textContent = `Delete “${folderName}”? Drawings in it will move back to Characters & Poses or Props.`;
+            $("deleteLibraryFolderModal").classList.remove("hidden");
+          });
+          actions.append(rename, remove);
+          body.append(actions);
+        }
+        if (items.length === 0) {
+          const empty = document.createElement("p");
+          empty.className = "hint";
+          empty.textContent = "Nothing in this folder yet.";
+          body.append(empty);
+        }
+        for (const asset of items) {
+          const row = document.createElement("div");
+          row.className = "studio-library-item";
+          const move = document.createElement("button");
+          move.type = "button";
+          move.textContent = "Move";
+          move.dataset.testid = `move-library-${asset.id}`;
+          move.addEventListener("click", () => {
+            movingLibraryAssetId = asset.id;
+            fillFolderSelect(select("moveLibraryFolder"), asset.category || defaultLibraryFolder(asset.kind) || CHARACTERS_FOLDER, asset.kind === "prop" ? "prop" : "pose");
+            $("moveLibraryItemModal").classList.remove("hidden");
+          });
+          row.append(makeAssetCard(asset, true), move);
+          body.append(row);
+        }
+        folder.append(body);
+      }
+      studioLibrary.append(folder);
+    }
+    refreshLibrarySaveLight();
+  }
+
+  function openLibraryFolderModal(existing: string | null): void {
+    libraryFolderEdit = existing;
+    $("libraryFolderModalTitle").textContent = existing ? "Rename folder" : "Add New Folder";
+    input("libraryFolderName").value = existing ?? "";
+    $("libraryFolderModal").classList.remove("hidden");
+    input("libraryFolderName").focus();
   }
 
   function makeAssetCard(asset: Asset, forStudio = false): HTMLButtonElement {
@@ -556,14 +746,18 @@ export function startApp(): void {
       if (libraryDrag.active || libraryDrag.suppressClick) return;
       selectedAssetId = asset.id;
       if (forStudio) {
-        void pad.loadFromSrc(asset.src, asset.mouthRig ? { region: asset.mouthRig.region, shapes: asset.mouthRig.shapes } : null);
         editingAssetId = asset.id;
         input("saveName").value = asset.name;
-        renderMouthThumbs();
+        select("saveKind").value = asset.kind === "prop" ? "prop" : "pose";
+        fillFolderSelect(select("saveFolder"), asset.category || defaultLibraryFolder(asset.kind) || CHARACTERS_FOLDER, asset.kind === "prop" ? "prop" : "pose");
+        void pad.loadFromSrc(asset.src, asset.mouthRig ? { region: asset.mouthRig.region, shapes: asset.mouthRig.shapes } : null).then(() => {
+          markLibraryDrawingSaved();
+          renderMouthThumbs();
+        });
       }
       renderLibrary();
     });
-    if (!forStudio && (asset.kind === "pose" || asset.kind === "prop" || asset.kind === "photo" || asset.kind === "mouth")) {
+    if (!forStudio && (asset.kind === "pose" || asset.kind === "prop" || asset.kind === "photo" || asset.kind === "mouth" || asset.kind === "sticker")) {
       card.addEventListener("pointerdown", (event) => startLibraryDrag(event, asset));
     }
     return card;
@@ -651,45 +845,501 @@ export function startApp(): void {
     syncAllScrollSliders();
   }
 
+  function customCategoryName(sound: CustomSfx): string {
+    return sound.category?.trim() || MY_SOUNDS;
+  }
+
+  function allSoundCategories(): string[] {
+    const names = [...SOUND_CATEGORIES.map((category) => category.name), MY_SOUNDS, ...deviceCategories, ...(project.customCategories ?? [])];
+    for (const sound of deviceSounds) names.push(customCategoryName(sound));
+    return [...new Set(names)];
+  }
+
+  function soundsInCategory(category: string): { id: string; name: string; src: string; duration: number; custom: boolean }[] {
+    const builtIn = LIBRARY_SOUNDS.filter((sound) => sound.category === category).map((sound) => ({
+      id: sound.id,
+      name: sound.name,
+      src: soundFileUrl(sound.file),
+      duration: sound.duration,
+      custom: false,
+    }));
+    const custom = deviceSounds
+      .filter((sound) => customCategoryName(sound) === category)
+      .map((sound) => ({
+        id: sound.id,
+        name: sound.name,
+        src: sound.src,
+        duration: sound.duration,
+        custom: true,
+      }));
+    return [...builtIn, ...custom];
+  }
+
+  async function persistSoundLibrary(): Promise<void> {
+    await saveSoundLibrary({ sounds: deviceSounds, categories: deviceCategories });
+  }
+
+  function rememberProjectSounds(): void {
+    let changed = false;
+    for (const sound of project.customSfx) {
+      const category = customCategoryName(sound);
+      sound.category = category;
+      if (category !== MY_SOUNDS && !SOUND_CATEGORIES.some((item) => item.name === category) && !deviceCategories.includes(category)) {
+        deviceCategories.push(category);
+        changed = true;
+      }
+      const existing = deviceSounds.find((item) => item.id === sound.id);
+      if (!existing) {
+        deviceSounds.push({ ...sound, category });
+        changed = true;
+      }
+    }
+    for (const category of project.customCategories ?? []) {
+      if (category && !deviceCategories.includes(category) && !SOUND_CATEGORIES.some((item) => item.name === category) && category !== MY_SOUNDS) {
+        deviceCategories.push(category);
+        changed = true;
+      }
+    }
+    if (changed) void persistSoundLibrary();
+  }
+
+  function fillCategorySelect(select: HTMLSelectElement, selected: string, includeNew: boolean): void {
+    select.innerHTML = "";
+    for (const name of allSoundCategories()) {
+      const option = document.createElement("option");
+      option.value = name;
+      option.textContent = name;
+      select.append(option);
+    }
+    if (includeNew) {
+      const option = document.createElement("option");
+      option.value = "__new__";
+      option.textContent = "+ New category";
+      select.append(option);
+    }
+    select.value = allSoundCategories().includes(selected) ? selected : MY_SOUNDS;
+  }
+
+  const nameScrollObserver = typeof ResizeObserver === "undefined"
+    ? null
+    : new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const scroller = entry.target as HTMLElement;
+        const wrap = scroller.parentElement;
+        if (wrap) updateNameFade(wrap, scroller);
+      }
+    });
+
+  function releaseNameScrolls(list: HTMLElement): void {
+    if (!nameScrollObserver) return;
+    for (const scroller of list.querySelectorAll<HTMLElement>(".sfx-scroll")) {
+      nameScrollObserver.unobserve(scroller);
+    }
+  }
+
+  function updateNameFade(wrap: HTMLElement, scroller: HTMLElement): void {
+    const overflow = scroller.scrollWidth - scroller.clientWidth > 1;
+    const atEnd = scroller.scrollLeft + scroller.clientWidth >= scroller.scrollWidth - 2;
+    wrap.classList.toggle("is-overflowing", overflow);
+    wrap.classList.toggle("is-scrolled-end", !overflow || atEnd);
+  }
+
+  function bindNameScroll(wrap: HTMLElement, scroller: HTMLElement, host: HTMLElement): void {
+    let startX = 0;
+    let startScroll = 0;
+    let dragging = false;
+    const markSwipe = () => {
+      host.dataset.swiped = "1";
+    };
+    const refresh = () => updateNameFade(wrap, scroller);
+    scroller.addEventListener("pointerdown", (event) => {
+      startX = event.clientX;
+      startScroll = scroller.scrollLeft;
+      host.dataset.swiped = "";
+      dragging = event.pointerType === "mouse" && event.button === 0;
+      if (dragging) scroller.setPointerCapture(event.pointerId);
+    });
+    scroller.addEventListener("pointermove", (event) => {
+      if (Math.abs(event.clientX - startX) > 8 || Math.abs(scroller.scrollLeft - startScroll) > 1) markSwipe();
+      if (!dragging) return;
+      scroller.scrollLeft = startScroll - (event.clientX - startX);
+      event.preventDefault();
+    });
+    const endDrag = () => {
+      if (Math.abs(scroller.scrollLeft - startScroll) > 1) markSwipe();
+      dragging = false;
+    };
+    scroller.addEventListener("pointerup", endDrag);
+    scroller.addEventListener("pointercancel", endDrag);
+    scroller.addEventListener("scroll", () => {
+      if (Math.abs(scroller.scrollLeft - startScroll) > 1) markSwipe();
+      refresh();
+    });
+    scroller.addEventListener("click", (event) => {
+      if (host.dataset.swiped !== "1") return;
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    scroller.addEventListener("wheel", (event) => {
+      if (scroller.scrollWidth <= scroller.clientWidth + 1) return;
+      const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+      if (!delta) return;
+      scroller.scrollLeft += delta;
+      event.preventDefault();
+      event.stopPropagation();
+    }, { passive: false });
+    scroller.addEventListener("dragstart", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    refresh();
+    requestAnimationFrame(refresh);
+    void document.fonts?.ready.then(refresh);
+    nameScrollObserver?.observe(scroller);
+  }
+
+  function refreshNameFades(list: HTMLElement): void {
+    for (const wrap of list.querySelectorAll<HTMLElement>(".sfx-scroll-wrap")) {
+      const scroller = wrap.querySelector<HTMLElement>(".sfx-scroll");
+      if (scroller) updateNameFade(wrap, scroller);
+    }
+  }
+
+  function makeScrollName(text: string, nameClass: string, host: HTMLElement): HTMLElement {
+    const wrap = document.createElement("span");
+    wrap.className = "sfx-scroll-wrap";
+    const scroller = document.createElement("span");
+    scroller.className = "sfx-scroll";
+    scroller.dataset.testid = "name-scroll";
+    const label = document.createElement("span");
+    label.className = nameClass;
+    label.textContent = text;
+    scroller.append(label);
+    wrap.append(scroller);
+    bindNameScroll(wrap, scroller, host);
+    return wrap;
+  }
+
   function renderSfx(): void {
     const list = $("sfxList");
+    releaseNameScrolls(list);
     list.innerHTML = "";
-    for (const sfx of STARTER_SFX) {
-      const row = document.createElement("div");
-      row.className = "sfx-row";
-      row.innerHTML = `<span>${sfx.name}</span>`;
-      const preview = document.createElement("button");
-      preview.type = "button";
-      preview.textContent = "Preview";
-      preview.addEventListener("click", () => {
-        void audioCtx.resume();
-        playSfx(audioCtx, sfx.id);
+    for (const category of allSoundCategories()) {
+      const sounds = soundsInCategory(category);
+      if (category !== MY_SOUNDS && sounds.length === 0 && !SOUND_CATEGORIES.some((item) => item.name === category)) continue;
+      const folder = document.createElement("div");
+      folder.className = "sfx-folder";
+      folder.dataset.testid = `sfx-folder-${category}`;
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = "sfx-folder-toggle";
+      toggle.dataset.testid = `sfx-folder-toggle-${category}`;
+      const open = openSoundFolders.has(category);
+      toggle.setAttribute("aria-expanded", open ? "true" : "false");
+      const count = document.createElement("span");
+      count.className = "sfx-folder-count";
+      count.setAttribute("aria-label", `${sounds.length} sound${sounds.length === 1 ? "" : "s"}`);
+      count.textContent = String(sounds.length);
+      toggle.append(makeScrollName(category, "sfx-folder-name", toggle), count);
+      toggle.addEventListener("click", () => {
+        if (toggle.dataset.swiped === "1") {
+          toggle.dataset.swiped = "";
+          return;
+        }
+        if (openSoundFolders.has(category)) openSoundFolders.delete(category);
+        else openSoundFolders.add(category);
+        renderSfx();
       });
-      const add = document.createElement("button");
-      add.type = "button";
-      add.textContent = "Add";
-      add.dataset.testid = `add-sfx-${sfx.id}`;
-      add.addEventListener("click", () => addSfx(sfx.id, sfx.name));
-      row.append(preview, add);
-      list.append(row);
+      folder.append(toggle);
+      if (open) {
+        const body = document.createElement("div");
+        body.className = "sfx-folder-body";
+        if (sounds.length === 0) {
+          const empty = document.createElement("p");
+          empty.className = "hint";
+          empty.textContent = "No sounds in this folder yet.";
+          body.append(empty);
+        }
+        for (const sound of sounds) {
+          body.append(soundRow(sound));
+        }
+        folder.append(body);
+      }
+      list.append(folder);
     }
-    const custom = $("customSfxList");
-    custom.innerHTML = "";
-    for (const sfx of project.customSfx) {
-      const row = document.createElement("div");
-      row.className = "sfx-row";
-      row.innerHTML = `<span>${sfx.name}</span>`;
-      const preview = document.createElement("button");
-      preview.type = "button";
-      preview.textContent = "Preview";
-      preview.addEventListener("click", () => playSrc(sfx.src));
-      const add = document.createElement("button");
-      add.type = "button";
-      add.textContent = "Add";
-      add.addEventListener("click", () => addSfx("custom", sfx.name, sfx.src, sfx.duration, sfx.id));
-      row.append(preview, add);
-      custom.append(row);
+    refreshNameFades(list);
+  }
+
+  function soundRow(sound: { id: string; name: string; src: string; duration: number; custom: boolean }): HTMLElement {
+    const row = document.createElement("div");
+    row.className = "sfx-row";
+    row.draggable = true;
+    row.dataset.testid = `sfx-row-${sound.id}`;
+    const actions = document.createElement("div");
+    actions.className = "sfx-row-actions";
+    const preview = document.createElement("button");
+    preview.type = "button";
+    preview.className = "sfx-icon-btn";
+    preview.dataset.testid = `preview-sfx-${sound.id}`;
+    const playing = previewingSoundId === sound.id;
+    preview.textContent = playing ? "■" : "▶";
+    preview.title = playing ? "Stop" : "Play";
+    preview.setAttribute("aria-label", playing ? `Stop ${sound.name}` : `Play ${sound.name}`);
+    preview.addEventListener("click", () => togglePreview(sound.id, sound.src));
+    const add = document.createElement("button");
+    add.type = "button";
+    add.className = "sfx-icon-btn";
+    add.textContent = "+";
+    add.title = "Add";
+    add.setAttribute("aria-label", `Add ${sound.name}`);
+    add.dataset.testid = `add-sfx-${sound.id}`;
+    add.addEventListener("click", () => addLibrarySound(sound));
+    actions.append(preview, add);
+    const nameScroll = makeScrollName(sound.name, "sfx-name", row);
+    nameScroll.addEventListener("pointerdown", () => {
+      row.dataset.nameDrag = "1";
+      row.draggable = false;
+    });
+    const restoreRowDrag = () => {
+      row.draggable = true;
+      window.setTimeout(() => {
+        row.dataset.nameDrag = "";
+      }, 0);
+    };
+    nameScroll.addEventListener("pointerup", restoreRowDrag);
+    nameScroll.addEventListener("pointercancel", restoreRowDrag);
+    row.append(nameScroll, actions);
+    if (sound.custom) {
+      const more = document.createElement("button");
+      more.type = "button";
+      more.className = "sfx-more sfx-icon-btn";
+      more.textContent = "⋯";
+      more.title = "Rename, move, or delete";
+      more.setAttribute("aria-label", `Edit ${sound.name}`);
+      more.dataset.testid = `edit-sfx-${sound.id}`;
+      more.addEventListener("click", () => openCustomSoundEditor(sound.id));
+      actions.append(more);
+      let pressTimer = 0;
+      let pressX = 0;
+      row.addEventListener("pointerdown", (event) => {
+        pressX = event.clientX;
+        pressTimer = window.setTimeout(() => openCustomSoundEditor(sound.id), 550);
+      });
+      const clearPress = () => window.clearTimeout(pressTimer);
+      row.addEventListener("pointermove", (event) => {
+        if (Math.abs(event.clientX - pressX) > 8) clearPress();
+      });
+      row.addEventListener("pointerup", clearPress);
+      row.addEventListener("pointerleave", clearPress);
+      row.addEventListener("pointercancel", clearPress);
     }
+    row.addEventListener("dragstart", (event) => {
+      if (row.dataset.nameDrag === "1") {
+        event.preventDefault();
+        return;
+      }
+      event.dataTransfer?.setData("text/sfx-id", sound.id);
+      event.dataTransfer?.setData("text/sfx-custom", sound.custom ? "1" : "0");
+    });
+    return row;
+  }
+
+  function addLibrarySound(sound: { id: string; name: string; src: string; duration: number; custom: boolean }, start = time): void {
+    if (sound.custom) {
+      const custom = deviceSounds.find((item) => item.id === sound.id);
+      if (custom && !project.customSfx.some((item) => item.id === custom.id)) {
+        project.customSfx.push({ ...custom });
+      }
+      addSfx("custom", sound.name, sound.src, sound.duration, sound.id, start);
+      return;
+    }
+    addSfx(sound.id, sound.name, sound.src, sound.duration, undefined, start);
+  }
+
+  function openCustomSoundEditor(id: string): void {
+    const sound = deviceSounds.find((item) => item.id === id);
+    if (!sound) return;
+    editingCustomSfxId = id;
+    input("sfxEditName").value = sound.name;
+    fillCategorySelect(select("sfxEditCategory"), customCategoryName(sound), false);
+    $("sfxEditModal").classList.remove("hidden");
+  }
+
+  function stickerCategoryName(sticker: LibrarySticker): string {
+    return sticker.category?.trim() || MY_STICKERS;
+  }
+
+  function allStickerCategories(): string[] {
+    const names = [MY_STICKERS, ...STICKER_CATEGORIES.map((category) => category.name), ...deviceStickerCategories, ...(project.stickerCategories ?? [])];
+    for (const sticker of [...BUILTIN_STICKERS, ...deviceStickers]) names.push(stickerCategoryName(sticker));
+    return [...new Set(names.filter(Boolean))];
+  }
+
+  function stickersInCategory(category: string): LibrarySticker[] {
+    return [...BUILTIN_STICKERS, ...deviceStickers].filter((sticker) => stickerCategoryName(sticker) === category);
+  }
+
+  async function persistStickerLibrary(): Promise<void> {
+    await saveStickerLibrary({ stickers: deviceStickers, categories: deviceStickerCategories });
+  }
+
+  function rememberProjectStickers(): void {
+    let changed = false;
+    for (const asset of project.assets) {
+      if (asset.kind !== "sticker") continue;
+      const category = asset.category?.trim() || MY_STICKERS;
+      asset.category = category;
+      if (category !== MY_STICKERS && !STICKER_CATEGORIES.some((item) => item.name === category) && !deviceStickerCategories.includes(category)) {
+        deviceStickerCategories.push(category);
+        changed = true;
+      }
+      if (!deviceStickers.some((item) => item.id === asset.id) && !BUILTIN_STICKERS.some((item) => item.id === asset.id)) {
+        deviceStickers.push({ id: asset.id, name: asset.name, category, src: asset.src });
+        changed = true;
+      }
+    }
+    if (changed) void persistStickerLibrary();
+  }
+
+  function ensureStickerAsset(sticker: LibrarySticker): Asset {
+    const existing = project.assets.find((asset) => asset.id === sticker.id);
+    if (existing) {
+      existing.name = sticker.name;
+      existing.src = sticker.src;
+      existing.category = stickerCategoryName(sticker);
+      existing.kind = "sticker";
+      return existing;
+    }
+    const asset: Asset = {
+      id: sticker.id,
+      name: sticker.name,
+      kind: "sticker",
+      src: sticker.src,
+      category: stickerCategoryName(sticker),
+    };
+    project.assets.push(asset);
+    return asset;
+  }
+
+  function fillStickerCategorySelect(selectEl: HTMLSelectElement, selected: string, includeNew: boolean): void {
+    selectEl.innerHTML = "";
+    for (const name of allStickerCategories()) {
+      const option = document.createElement("option");
+      option.value = name;
+      option.textContent = name;
+      selectEl.append(option);
+    }
+    if (includeNew) {
+      const option = document.createElement("option");
+      option.value = "__new__";
+      option.textContent = "+ New category";
+      selectEl.append(option);
+    }
+    selectEl.value = allStickerCategories().includes(selected) ? selected : MY_STICKERS;
+  }
+
+  function renderStickers(): void {
+    const empty = $("stickerEmpty");
+    const list = $("stickerFolders");
+    releaseNameScrolls(list);
+    list.innerHTML = "";
+    const total = BUILTIN_STICKERS.length + deviceStickers.length;
+    empty.classList.toggle("hidden", total > 0);
+    if (total === 0) return;
+    for (const category of allStickerCategories()) {
+      const stickers = stickersInCategory(category);
+      if (category !== MY_STICKERS && stickers.length === 0 && !STICKER_CATEGORIES.some((item) => item.name === category)) continue;
+      const folder = document.createElement("div");
+      folder.className = "sfx-folder";
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = "sfx-folder-toggle";
+      toggle.dataset.testid = `sticker-folder-toggle-${category}`;
+      const open = openStickerFolders.has(category);
+      toggle.setAttribute("aria-expanded", open ? "true" : "false");
+      const count = document.createElement("span");
+      count.className = "sfx-folder-count";
+      count.textContent = `${stickers.length} sticker${stickers.length === 1 ? "" : "s"}`;
+      toggle.append(makeScrollName(category, "sfx-folder-name", toggle), count);
+      toggle.addEventListener("click", () => {
+        if (toggle.dataset.swiped === "1") {
+          toggle.dataset.swiped = "";
+          return;
+        }
+        if (openStickerFolders.has(category)) openStickerFolders.delete(category);
+        else openStickerFolders.add(category);
+        renderStickers();
+      });
+      folder.append(toggle);
+      if (open) {
+        const body = document.createElement("div");
+        body.className = "sfx-folder-body";
+        if (stickers.length === 0) {
+          const hint = document.createElement("p");
+          hint.className = "hint";
+          hint.textContent = "No stickers in this folder yet.";
+          body.append(hint);
+        }
+        for (const sticker of stickers) body.append(stickerCard(sticker));
+        folder.append(body);
+      }
+      list.append(folder);
+    }
+    refreshNameFades(list);
+  }
+
+  function stickerCard(sticker: LibrarySticker): HTMLElement {
+    const card = document.createElement("div");
+    card.className = "sticker-card";
+    card.dataset.testid = `sticker-${sticker.id}`;
+    const img = document.createElement("img");
+    img.alt = "";
+    img.src = sticker.src;
+    const label = document.createElement("span");
+    label.textContent = sticker.name;
+    card.append(img, label);
+    const custom = !BUILTIN_STICKERS.some((item) => item.id === sticker.id);
+    if (custom) {
+      const more = document.createElement("button");
+      more.type = "button";
+      more.textContent = "⋯";
+      more.title = "Rename, move, or delete";
+      more.setAttribute("aria-label", `Edit ${sticker.name}`);
+      more.dataset.testid = `edit-sticker-${sticker.id}`;
+      more.addEventListener("click", (event) => {
+        event.stopPropagation();
+        openStickerEditor(sticker.id);
+      });
+      card.append(more);
+      let pressTimer = 0;
+      card.addEventListener("pointerdown", (event) => {
+        if (event.target instanceof HTMLButtonElement) return;
+        pressTimer = window.setTimeout(() => openStickerEditor(sticker.id), 550);
+      });
+      const clearPress = () => window.clearTimeout(pressTimer);
+      card.addEventListener("pointerup", clearPress);
+      card.addEventListener("pointerleave", clearPress);
+      card.addEventListener("pointercancel", clearPress);
+    }
+    card.addEventListener("click", (event) => {
+      if (event.target instanceof HTMLButtonElement) return;
+      if (libraryDrag.active || libraryDrag.suppressClick) return;
+      placeAssetAt(ensureStickerAsset(sticker));
+    });
+    card.addEventListener("pointerdown", (event) => {
+      if (event.target instanceof HTMLButtonElement) return;
+      startLibraryDrag(event, ensureStickerAsset(sticker));
+    });
+    return card;
+  }
+
+  function openStickerEditor(id: string): void {
+    const sticker = deviceStickers.find((item) => item.id === id);
+    if (!sticker) return;
+    editingStickerId = id;
+    input("stickerEditName").value = sticker.name;
+    fillStickerCategorySelect(select("stickerEditCategory"), stickerCategoryName(sticker), false);
+    $("stickerEditModal").classList.remove("hidden");
   }
 
   function renderSoundtrack(): void {
@@ -759,7 +1409,23 @@ export function startApp(): void {
     stopPreview();
     previewAudio = new Audio(src);
     previewAudio.currentTime = 0;
+    previewAudio.addEventListener("ended", () => {
+      previewingSoundId = null;
+      if (view === "editor") renderSfx();
+    });
     void previewAudio.play();
+  }
+
+  function togglePreview(id: string, src: string): void {
+    if (previewingSoundId === id) {
+      previewingSoundId = null;
+      stopPreview();
+      renderSfx();
+      return;
+    }
+    previewingSoundId = id;
+    playSrc(src);
+    renderSfx();
   }
 
   function stopPreview(): void {
@@ -798,7 +1464,7 @@ export function startApp(): void {
     }
   }
 
-  function addSfx(id: Clip["sfxId"], name: string, audioSrc?: string, audioDuration?: number, customSfxId?: string): void {
+  function addSfx(id: Clip["sfxId"], name: string, audioSrc?: string, audioDuration?: number, customSfxId?: string, start = time): void {
     const track = targetTrack("sfx");
     if (track.locked) {
       toast("Unlock the track to add clips");
@@ -807,7 +1473,7 @@ export function startApp(): void {
     pushHistory();
     const clip = makeClip({
       name,
-      start: time,
+      start,
       duration: audioDuration ?? 0.6,
       sfxId: id,
       audioSrc,
@@ -848,7 +1514,7 @@ export function startApp(): void {
   function placeAssetAt(asset: Asset, x?: number, y?: number): void {
     const selected = selectedTrackId ? project.tracks.find((track) => track.id === selectedTrackId) : null;
     const kind =
-      asset.kind === "pose" || asset.kind === "mouth" || (asset.kind === "photo" && selected?.kind === "character")
+      asset.kind === "pose" || asset.kind === "mouth" || ((asset.kind === "photo" || asset.kind === "sticker") && selected?.kind === "character")
         ? "character"
         : "prop";
     const track = targetTrack(kind);
@@ -865,7 +1531,7 @@ export function startApp(): void {
       transform: defaultTransform(project, {
         x: x ?? project.width / 2,
         y: y ?? project.height / 2 + (kind === "character" ? 40 : 0),
-        scale: asset.kind === "photo" ? 0.45 : asset.kind === "pose" ? 1 : 0.8,
+        scale: asset.kind === "photo" || asset.kind === "sticker" ? 0.45 : asset.kind === "pose" ? 1 : 0.8,
       }),
     });
     track.clips.push(clip);
@@ -882,8 +1548,28 @@ export function startApp(): void {
     placeAssetAt(asset);
   }
 
+  function selectedLockTrack(): Track | null {
+    const hit = currentSelection();
+    if (hit) return hit.track;
+    if (!selectedTrackId) return null;
+    return project.tracks.find((track) => track.id === selectedTrackId) ?? null;
+  }
+
+  function syncLockButton(): void {
+    const track = selectedLockTrack();
+    const locked = Boolean(track?.locked);
+    button("btnToggleLock").disabled = !track;
+    $("lockIconOpen").classList.toggle("hidden", locked);
+    $("lockIconClosed").classList.toggle("hidden", !locked);
+    const label = !track ? "Lock track" : locked ? "Unlock track" : "Lock track";
+    button("btnToggleLock").title = label;
+    button("btnToggleLock").setAttribute("aria-label", label);
+    button("btnToggleLock").setAttribute("aria-pressed", locked ? "true" : "false");
+  }
+
   function renderInspector(): void {
     const hit = currentSelection();
+    syncLockButton();
     $("selectionEmpty").hidden = Boolean(hit);
     $("inspector").hidden = !hit;
     if (!hit) return;
@@ -899,7 +1585,7 @@ export function startApp(): void {
     $("interpSmooth").classList.toggle("active", currentInterp === "smooth");
     $("interpSnap").classList.toggle("active", currentInterp === "snap");
     renderRunPanel(hit);
-    $("keyframePanel").hidden = hit.track.kind === "character" && Boolean(hit.clip.run?.enabled);
+    $("keyframePanel").hidden = false;
     const list = $("keyframeList");
     list.innerHTML = "";
     for (const key of clipKeys(hit.track, hit.clip)) {
@@ -960,26 +1646,26 @@ export function startApp(): void {
     ctx.lineCap = "round";
     if (locked) {
       ctx.beginPath();
-      ctx.roundRect(x + 1, y + 7, 12, 9, 1.6);
+      ctx.roundRect(x + 1, y + 8, 16, 12, 2);
       ctx.fill();
       ctx.beginPath();
-      ctx.moveTo(x + 4, y + 7);
-      ctx.lineTo(x + 4, y + 4.2);
-      ctx.arc(x + 7, y + 4.2, 3, Math.PI, 0);
-      ctx.lineTo(x + 10, y + 7);
+      ctx.moveTo(x + 5, y + 8);
+      ctx.lineTo(x + 5, y + 4.4);
+      ctx.arc(x + 9, y + 4.4, 4, Math.PI, 0);
+      ctx.lineTo(x + 13, y + 8);
       ctx.stroke();
       ctx.fillStyle = document.documentElement.dataset.theme === "dark" ? "#0b1a2e" : "#ffffff";
       ctx.beginPath();
-      ctx.arc(x + 7, y + 11.2, 1.15, 0, Math.PI * 2);
+      ctx.arc(x + 9, y + 13.4, 1.4, 0, Math.PI * 2);
       ctx.fill();
     } else {
       ctx.beginPath();
-      ctx.roundRect(x + 1, y + 7, 12, 9, 1.6);
+      ctx.roundRect(x + 1, y + 8, 16, 12, 2);
       ctx.stroke();
       ctx.beginPath();
-      ctx.moveTo(x + 4, y + 7);
-      ctx.lineTo(x + 4, y + 3.4);
-      ctx.arc(x + 7.4, y + 3.4, 3.2, Math.PI, Math.PI * 0.08);
+      ctx.moveTo(x + 5, y + 8);
+      ctx.lineTo(x + 5, y + 3.6);
+      ctx.arc(x + 9.4, y + 3.6, 4.2, Math.PI, Math.PI * 0.08);
       ctx.stroke();
     }
     ctx.restore();
@@ -999,11 +1685,11 @@ export function startApp(): void {
     const talking = track.kind === "voice" ? charactersTalkingWith(project, track.id) : [];
     ctx.fillStyle = colors.label;
     ctx.font = '12px "Plus Jakarta Sans", "Segoe UI", sans-serif';
-    ctx.fillText(track.name, 28, talking.length ? y + 17 : y + 24, LABEL_W - 54);
+    ctx.fillText(track.name, 32, talking.length ? y + 17 : y + 24, LABEL_W - 58);
     if (!talking.length) return;
     ctx.globalAlpha = 0.78;
     ctx.font = '10px "Plus Jakarta Sans", "Segoe UI", sans-serif';
-    ctx.fillText(talking.join(", "), 28, y + 32, LABEL_W - 54);
+    ctx.fillText(talking.join(", "), 32, y + 32, LABEL_W - 58);
     ctx.globalAlpha = track.locked ? 0.72 : 1;
   }
 
@@ -1095,7 +1781,7 @@ export function startApp(): void {
       ctx.fillRect(0, y, width, ROW_H);
       ctx.fillStyle = colors.label;
       ctx.globalAlpha = track.locked ? 0.72 : 1;
-      drawPadlock(ctx, 7, y + 11, Boolean(track.locked), colors.label);
+      drawPadlock(ctx, 6, y + 8, Boolean(track.locked), colors.label);
       paintTrackLabel(ctx, track, y, colors);
       ctx.globalAlpha = 1;
       if (track.kind !== "camera") {
@@ -1219,6 +1905,7 @@ export function startApp(): void {
   function renderAll(): void {
     if (view !== "editor") return;
     renderLibrary();
+    renderStickers();
     renderSfx();
     renderSoundtrack();
     renderInspector();
@@ -1246,9 +1933,13 @@ export function startApp(): void {
       for (const clip of track.clips) {
         if (clip.start + clip.duration < from) continue;
         const when = clip.start - from;
-        if (clip.sfxId && clip.sfxId !== "custom") {
-          playSfx(audioCtx, clip.sfxId, audioCtx.currentTime + Math.max(0, when));
-        } else if (clip.audioSrc) {
+        const mapped = remapOldSfxId(clip.sfxId);
+        const library = mapped ? librarySound(mapped) : undefined;
+        const src = clip.audioSrc || (library ? soundFileUrl(library.file) : undefined);
+        if (src) {
+          clip.audioSrc = clip.audioSrc || src;
+        }
+        if (clip.audioSrc) {
           const buffer = await decodeAudio(audioCtx, clip.audioSrc);
           setAudioBuffer(clip.audioSrc, buffer);
           const source = audioCtx.createBufferSource();
@@ -1285,8 +1976,15 @@ export function startApp(): void {
 
   function play(): void {
     if (playing) return;
+    const end = duration();
+    if (end <= 0) {
+      time = 0;
+      pause();
+      renderAll();
+      return;
+    }
     playing = true;
-    playOffset = time >= duration() ? 0 : time;
+    playOffset = time >= end - 1 / 240 ? 0 : time;
     playStarted = performance.now();
     void startLiveAudio(playOffset);
     const tick = () => {
@@ -1321,7 +2019,7 @@ export function startApp(): void {
     };
   }
 
-  function timelineHit(event: PointerEvent): { clip: Clip | null; track: Track | null; edge: "" | "start" | "end"; keyT: number | null } {
+  function timelineHit(event: PointerEvent | MouseEvent): { clip: Clip | null; track: Track | null; edge: "" | "start" | "end"; keyT: number | null } {
     const { x, y } = canvasXY(event);
     if (y < HEADER_H) return { clip: null, track: null, edge: "", keyT: null };
     const index = Math.floor((y - HEADER_H) / ROW_H);
@@ -1541,9 +2239,6 @@ export function startApp(): void {
       pushHistory();
       const run = ensureRun(hit.clip);
       run.enabled = !run.enabled;
-      if (run.enabled) {
-        run.endTransform = run.endTransform ?? { ...itemTransform(hit.clip, hit.clip.start) };
-      }
       markDirty();
       renderAll();
     });
@@ -1611,15 +2306,288 @@ export function startApp(): void {
     }
   }
 
+  function closeItemMenu(): void {
+    $("itemContextMenu").classList.add("hidden");
+    contextClipId = null;
+  }
+
+  function placeItemMenu(clientX: number, clientY: number): void {
+    const menu = $("itemContextMenu");
+    menu.classList.remove("hidden");
+    const width = menu.offsetWidth;
+    const height = menu.offsetHeight;
+    const left = Math.max(8, Math.min(clientX, window.innerWidth - width - 8));
+    const top = Math.max(8, Math.min(clientY, window.innerHeight - height - 8));
+    menu.style.left = `${left}px`;
+    menu.style.top = `${top}px`;
+  }
+
+  function openItemMenu(clientX: number, clientY: number, track: Track, clip: Clip): void {
+    const now = performance.now();
+    if (now - lastMenuOpenAt < 280 && contextClipId === clip.id && !$("itemContextMenu").classList.contains("hidden")) return;
+    lastMenuOpenAt = now;
+    const asset = clip.assetId ? project.assets.find((item) => item.id === clip.assetId) : null;
+    const kind = itemMenuKind(track, clip, asset);
+    if (!kind) return;
+    selectedClipId = clip.id;
+    selectedTrackId = track.id;
+    contextClipId = clip.id;
+    const menu = $("itemContextMenu");
+    menu.replaceChildren();
+    if (track.locked) {
+      const note = document.createElement("p");
+      note.className = "lock-note";
+      note.textContent = "🔒 This track is locked";
+      menu.append(note);
+    }
+    for (const action of contextMenuActions(kind)) {
+      const item = document.createElement("button");
+      item.type = "button";
+      item.setAttribute("role", "menuitem");
+      item.dataset.testid = `item-menu-${action.id}`;
+      item.textContent = action.label;
+      item.disabled = Boolean(track.locked);
+      item.addEventListener("click", () => {
+        closeItemMenu();
+        void runItemAction(action.id, track.id, clip.id);
+      });
+      menu.append(item);
+    }
+    renderAll();
+    placeItemMenu(clientX, clientY);
+  }
+
+  function clipById(clipId: string): { track: Track; clip: Clip } | null {
+    return findClip(project, clipId);
+  }
+
+  async function runItemAction(action: string, trackId: string, clipId: string): Promise<void> {
+    const hit = clipById(clipId);
+    if (!hit || hit.track.id !== trackId) return;
+    if (hit.track.locked) {
+      toast("This track is locked");
+      return;
+    }
+    if (action === "delete") {
+      selectedClipId = hit.clip.id;
+      selectedTrackId = hit.track.id;
+      eraseSelected();
+      return;
+    }
+    if (action === "edit") {
+      selectedClipId = hit.clip.id;
+      selectedTrackId = hit.track.id;
+      if (hit.track.kind === "text") {
+        renderAll();
+        input("clipText").focus();
+        input("clipText").select();
+        return;
+      }
+      const asset = project.assets.find((item) => item.id === hit.clip.assetId);
+      if (asset && (asset.kind === "pose" || asset.kind === "prop" || asset.kind === "mouth")) openStudio(asset);
+      else toast("This drawing cannot be edited here");
+      return;
+    }
+    if (action === "duplicate") {
+      pushHistory();
+      if (hit.track.kind === "voice" || hit.track.kind === "sfx") {
+        const placed = duplicateAudioClip(project, hit.track, hit.clip);
+        if (!placed) {
+          toast("This track is locked");
+          return;
+        }
+        selectedClipId = placed.clip.id;
+        selectedTrackId = placed.track.id;
+      } else {
+        const copy = duplicateVisualClip(hit.clip);
+        hit.track.clips.push(copy);
+        selectedClipId = copy.id;
+        selectedTrackId = hit.track.id;
+      }
+      markDirty();
+      renderAll();
+      return;
+    }
+    if (action === "replace") {
+      replaceClipId = hit.clip.id;
+      if (hit.track.kind === "voice" || hit.track.kind === "sfx") openReplaceSound(hit.track, hit.clip);
+      else input("replaceImageInput").click();
+    }
+  }
+
+  function openReplaceSound(track: Track, clip: Clip): void {
+    const list = $("replaceSoundList");
+    list.replaceChildren();
+    const choices: { name: string; apply: () => void }[] = [];
+    if (track.kind === "sfx") {
+      for (const sound of LIBRARY_SOUNDS) {
+        choices.push({
+          name: sound.name,
+          apply: () => {
+            void applyAudioReplace(clip.id, {
+              name: sound.name,
+              src: soundFileUrl(sound.file),
+              duration: sound.duration,
+              sfxId: sound.id,
+            });
+          },
+        });
+      }
+      for (const sound of deviceSounds) {
+        choices.push({
+          name: sound.name,
+          apply: () => {
+            if (!project.customSfx.some((item) => item.id === sound.id)) project.customSfx.push({ ...sound });
+            void applyAudioReplace(clip.id, {
+              name: sound.name,
+              src: sound.src,
+              duration: sound.duration,
+              sfxId: "custom",
+              customSfxId: sound.id,
+            });
+          },
+        });
+      }
+    } else {
+      for (const sound of project.soundtrack) {
+        choices.push({
+          name: sound.name,
+          apply: () => {
+            void applyAudioReplace(clip.id, {
+              name: sound.name,
+              src: sound.src,
+              duration: sound.duration,
+              soundtrackId: sound.id,
+            });
+          },
+        });
+      }
+    }
+    if (!choices.length) {
+      const empty = document.createElement("p");
+      empty.className = "hint";
+      empty.textContent = "No other sounds yet. Upload a file to replace this clip.";
+      list.append(empty);
+    }
+    for (const choice of choices) {
+      const row = document.createElement("button");
+      row.type = "button";
+      row.textContent = choice.name;
+      row.addEventListener("click", () => {
+        $("replaceSoundModal").classList.add("hidden");
+        choice.apply();
+      });
+      list.append(row);
+    }
+    $("replaceSoundModal").classList.remove("hidden");
+  }
+
+  async function applyAudioReplace(
+    clipId: string,
+    next: { name: string; src: string; duration: number; sfxId?: string; customSfxId?: string; soundtrackId?: string },
+  ): Promise<void> {
+    const hit = clipById(clipId);
+    if (!hit || hit.track.locked) return;
+    pushHistory();
+    replaceClipAudio(hit.clip, next);
+    try {
+      const buffer = await decodeAudio(audioCtx, next.src);
+      setAudioBuffer(next.src, buffer);
+      hit.clip.audioDuration = buffer.duration;
+      hit.clip.duration = Math.max(1 / 24, buffer.duration);
+    } catch {
+      /* keep the listed duration if the file cannot be decoded again */
+    }
+    markDirty();
+    renderAll();
+  }
+
+  function cancelItemPress(): void {
+    if (itemPressTimer) window.clearTimeout(itemPressTimer);
+    itemPressTimer = 0;
+    itemPress = null;
+  }
+
+  function armItemPress(event: PointerEvent, open: () => void): void {
+    cancelItemPress();
+    itemPressOpened = false;
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    itemPress = { x: event.clientX, y: event.clientY, pointerId: event.pointerId };
+    itemPressTimer = window.setTimeout(() => {
+      itemPressTimer = 0;
+      itemPressOpened = true;
+      open();
+    }, 500);
+  }
+
+  function trackItemPressMove(event: PointerEvent): void {
+    if (!itemPress || itemPress.pointerId !== event.pointerId) return;
+    if (Math.hypot(event.clientX - itemPress.x, event.clientY - itemPress.y) > 8) cancelItemPress();
+  }
+
+  function finishItemTap(event: PointerEvent, open: () => void): void {
+    const press = itemPress;
+    const opened = itemPressOpened;
+    cancelItemPress();
+    itemPressOpened = false;
+    if (opened) {
+      lastItemTap = null;
+      return;
+    }
+    if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 8) {
+      lastItemTap = null;
+      return;
+    }
+    const now = performance.now();
+    if (
+      lastItemTap &&
+      now - lastItemTap.t < 320 &&
+      Math.hypot(event.clientX - lastItemTap.x, event.clientY - lastItemTap.y) < 16
+    ) {
+      lastItemTap = null;
+      open();
+      return;
+    }
+    lastItemTap = { t: now, x: event.clientX, y: event.clientY };
+  }
+
+  function stageItemAt(clientX: number, clientY: number): { track: Track; clip: Clip } | null {
+    const rect = stage.getBoundingClientRect();
+    const point = {
+      x: ((clientX - rect.left) / rect.width) * stage.width,
+      y: ((clientY - rect.top) / rect.height) * stage.height,
+    };
+    const hit = hitTest(project, stageTime(), point.x, point.y, selectedClipId);
+    return hit ? { track: hit.track, clip: hit.clip } : null;
+  }
+
   function bindStage(): void {
+    stage.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      const hit = stageItemAt(event.clientX, event.clientY);
+      if (hit) openItemMenu(event.clientX, event.clientY, hit.track, hit.clip);
+    });
     stage.addEventListener("pointerdown", (event) => {
+      if (event.button === 2) return;
+      closeItemMenu();
       stage.setPointerCapture(event.pointerId);
       pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
       stageDrag.historyPushed = false;
       if (pointers.size === 2) {
+        cancelItemPress();
         beginPinch();
         return;
       }
+      armItemPress(event, () => {
+        const hit = stageItemAt(event.clientX, event.clientY);
+        if (!hit || cameraMode) {
+          itemPressOpened = false;
+          return;
+        }
+        stageDrag.mode = "";
+        stageDrag.moved = false;
+        openItemMenu(event.clientX, event.clientY, hit.track, hit.clip);
+      });
       const point = canvasPoint(stage, event);
       const at = stageTime();
       if (cameraMode) {
@@ -1670,6 +2638,8 @@ export function startApp(): void {
       renderAll();
     });
     stage.addEventListener("pointermove", (event) => {
+      trackItemPressMove(event);
+      if (itemPressOpened) return;
       if (pointers.has(event.pointerId)) pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
       if (pointers.size === 2 && pinchStart > 0) {
         const pts = [...pointers.values()];
@@ -1762,6 +2732,14 @@ export function startApp(): void {
       stageDrag.mode = "";
       stageDrag.moved = false;
       stageDrag.historyPushed = false;
+      if (event.type === "pointerup") {
+        finishItemTap(event, () => {
+          const hit = stageItemAt(event.clientX, event.clientY);
+          if (hit) openItemMenu(event.clientX, event.clientY, hit.track, hit.clip);
+        });
+      } else {
+        cancelItemPress();
+      }
     };
     stage.addEventListener("pointerup", end);
     stage.addEventListener("pointercancel", end);
@@ -1927,16 +2905,33 @@ export function startApp(): void {
 
   function bindTimeline(): void {
     timeline.style.touchAction = "none";
+    timeline.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      const hit = timelineHit(event);
+      if (hit.clip && hit.track) openItemMenu(event.clientX, event.clientY, hit.track, hit.clip);
+    });
     timeline.addEventListener("pointerdown", (event) => {
+      if (event.button === 2) return;
+      closeItemMenu();
       hideTimelineTip();
       $("transitionPopover").classList.add("hidden");
       $("trackMenu").classList.add("hidden");
       timeline.setPointerCapture(event.pointerId);
+      armItemPress(event, () => {
+        const hit = timelineHit(event);
+        if (!hit.clip || !hit.track) {
+          itemPressOpened = false;
+          return;
+        }
+        timelineDrag.mode = "";
+        timelineDrag.moved = false;
+        openItemMenu(event.clientX, event.clientY, hit.track, hit.clip);
+      });
       const { x, y } = canvasXY(event);
       if (y >= HEADER_H) {
         const index = trackIndexAt(y);
         const track = project.tracks[index];
-        if (track && x < 28) {
+        if (track && x < 36) {
           pushHistory();
           track.locked = !track.locked;
           markDirty();
@@ -2004,10 +2999,12 @@ export function startApp(): void {
       renderAll();
     });
     timeline.addEventListener("pointermove", (event) => {
+      trackItemPressMove(event);
+      if (itemPressOpened) return;
       if (!timelineDrag.mode) {
         const { x, y } = canvasXY(event);
         const track = y >= HEADER_H ? project.tracks[trackIndexAt(y)] : undefined;
-        if (track && x < 28) {
+        if (track && x < 36) {
           timeline.style.cursor = "pointer";
           showTimelineTip(track.locked ? "Unlock track" : "Lock track", event.clientY);
         } else {
@@ -2067,11 +3064,20 @@ export function startApp(): void {
       renderTimeline();
       renderStage();
     });
-    const end = () => {
+    const end = (event: PointerEvent) => {
       playheadEdgeDir = 0;
       snapLine = null;
       if (timelineDrag.moved && timelineDrag.mode !== "scrub") markDirty();
-      if (!timelineDrag.moved && timelineDrag.seamClip) {
+      const openedByPress = itemPressOpened;
+      if (event.type === "pointerup") {
+        finishItemTap(event, () => {
+          const hit = timelineHit(event);
+          if (hit.clip && hit.track) openItemMenu(event.clientX, event.clientY, hit.track, hit.clip);
+        });
+      } else {
+        cancelItemPress();
+      }
+      if (!openedByPress && !timelineDrag.moved && timelineDrag.seamClip && $("itemContextMenu").classList.contains("hidden")) {
         openTransitionPopover(timelineDrag.seamClip, timelineDrag.seamX, timelineDrag.seamY);
       }
       timelineDrag.mode = "";
@@ -2089,13 +3095,27 @@ export function startApp(): void {
     timeline.addEventListener("dragover", (event) => event.preventDefault());
     timeline.addEventListener("drop", (event) => {
       event.preventDefault();
+      const rect = timeline.getBoundingClientRect();
+      const x = ((event.clientX - rect.left) / rect.width) * timelineCssWidth;
+      const at = clamp((x - LABEL_W) / pxPerSec, 0, duration());
+      const sfxId = event.dataTransfer?.getData("text/sfx-id");
+      if (sfxId) {
+        const custom = event.dataTransfer?.getData("text/sfx-custom") === "1";
+        if (custom) {
+          const sound = deviceSounds.find((entry) => entry.id === sfxId);
+          if (sound) addLibrarySound({ id: sound.id, name: sound.name, src: sound.src, duration: sound.duration, custom: true }, at);
+          return;
+        }
+        const sound = librarySound(sfxId);
+        if (sound) addLibrarySound({ id: sound.id, name: sound.name, src: soundFileUrl(sound.file), duration: sound.duration, custom: false }, at);
+        return;
+      }
       const id = event.dataTransfer?.getData("text/soundtrack-id");
       const item = project.soundtrack.find((entry) => entry.id === id);
       if (!item) return;
-      const rect = timeline.getBoundingClientRect();
-      const x = ((event.clientX - rect.left) / rect.width) * timelineCssWidth;
-      addSoundtrackClip(item, clamp((x - LABEL_W) / pxPerSec, 0, duration()));
+      addSoundtrackClip(item, at);
     });
+    $("timelineScroll").addEventListener("scroll", () => closeItemMenu());
     $("timelineScroll").addEventListener(
       "wheel",
       (event) => {
@@ -2109,15 +3129,23 @@ export function startApp(): void {
   }
 
   function openStudio(asset?: Asset): void {
-    $("drawStudio").classList.remove("hidden");
+    if (runPoseEdit) closeRunPoseStudio();
+    pad.showMouthGuide = true;
+    $("drawStudio").classList.remove("hidden", "pose-mode");
+    $("studioTitle").textContent = "Drawing Studio";
+    $("poseDone").classList.add("hidden");
+    $("poseCancel").classList.add("hidden");
     document.querySelectorAll(".tab").forEach((el) => el.classList.remove("active"));
     document.querySelector('.tab[data-tab="draw"]')?.classList.add("active");
     document.querySelectorAll(".tab-panel").forEach((el) => el.classList.remove("active"));
     document.querySelector('.tab-panel[data-panel="draw"]')?.classList.add("active");
     if (asset) {
-      void pad.loadFromSrc(asset.src, asset.mouthRig ? { region: asset.mouthRig.region, shapes: asset.mouthRig.shapes } : null);
       editingAssetId = asset.id;
       input("saveName").value = asset.name;
+      select("saveKind").value = asset.kind === "prop" ? "prop" : "pose";
+      void pad.loadFromSrc(asset.src, asset.mouthRig ? { region: asset.mouthRig.region, shapes: asset.mouthRig.shapes } : null).then(() => {
+        markLibraryDrawingSaved();
+      });
     }
     syncStudioChrome();
     renderMouthThumbs();
@@ -2141,6 +3169,9 @@ export function startApp(): void {
     $("saveMouthShape").textContent =
       pad.editingMouthIndex >= 0 ? `Update Mouth #${pad.editingMouthIndex + 1}` : "+ Save Mouth";
     $("toolMouthJump").classList.toggle("active", tool === "lasso");
+    applyActiveToolSize();
+    syncToolSizeButtons();
+    refreshLibrarySaveLight();
     const transform = pad.currentMouthTransform();
     input("mouthOffsetX").value = String(Math.round(transform.offsetX));
     input("mouthOffsetY").value = String(Math.round(transform.offsetY));
@@ -2189,6 +3220,7 @@ export function startApp(): void {
       actions.className = "mouth-card-actions";
       const edit = document.createElement("button");
       edit.type = "button";
+      edit.className = "mouth-btn";
       edit.textContent = "Edit";
       edit.title = `Edit mouth shape ${index + 1}`;
       edit.dataset.testid = `mouth-edit-${index}`;
@@ -2372,9 +3404,13 @@ export function startApp(): void {
     };
     $("toolPen").addEventListener("click", () => {
       pad.setTool("pen");
+      applyActiveToolSize();
+      syncToolSizeButtons();
     });
     $("toolEraser").addEventListener("click", () => {
       pad.setTool("eraser");
+      applyActiveToolSize();
+      syncToolSizeButtons();
     });
     $("toolFill").addEventListener("click", () => {
       pad.setTool("fill");
@@ -2399,18 +3435,18 @@ export function startApp(): void {
     });
     $("penSizes").querySelectorAll("button").forEach((item) => {
       item.addEventListener("click", () => {
-        pad.size = Number((item as HTMLButtonElement).dataset.size);
-        $("penSizes").querySelectorAll("button").forEach((el) => el.classList.remove("active"));
-        item.classList.add("active");
+        penSize = Number((item as HTMLButtonElement).dataset.size);
         pad.setTool("pen");
+        applyActiveToolSize();
+        syncToolSizeButtons();
       });
     });
     $("eraserSizes").querySelectorAll("button").forEach((item) => {
       item.addEventListener("click", () => {
-        pad.size = Number((item as HTMLButtonElement).dataset.size);
-        $("eraserSizes").querySelectorAll("button").forEach((el) => el.classList.remove("active"));
-        item.classList.add("active");
+        eraserSize = Number((item as HTMLButtonElement).dataset.size);
         pad.setTool("eraser");
+        applyActiveToolSize();
+        syncToolSizeButtons();
       });
     });
     $("drawUndo").addEventListener("click", () => pad.undo());
@@ -2418,6 +3454,9 @@ export function startApp(): void {
     $("newImage").addEventListener("click", () => {
       if (!window.confirm("Start a new image? This erases the current drawing.")) return;
       pad.clear();
+      editingAssetId = null;
+      savedArtRevision = null;
+      refreshLibrarySaveLight();
     });
     input("onionToggle").addEventListener("change", () => {
       pad.setOnion(pad.lastSavedSrc, input("onionToggle").checked);
@@ -2456,6 +3495,7 @@ export function startApp(): void {
     });
     const saveAsset = async (overwrite: boolean) => {
       const kind = select("saveKind").value === "prop" ? "prop" : "pose";
+      const folder = select("saveFolder").value || defaultLibraryFolder(kind) || CHARACTERS_FOLDER;
       const name = input("saveName").value.trim() || (kind === "pose" ? "Custom Pose" : "Custom Prop");
       const src = pad.toDataUrl();
       const wiggleOn = input("drawWiggle").checked;
@@ -2479,6 +3519,7 @@ export function startApp(): void {
           asset.name = name;
           asset.src = src;
           asset.kind = kind;
+          asset.category = folder;
           asset.mouthRig = mouthRig;
           asset.frames = frames;
           asset.wiggleStrength = wiggleOn ? wiggleStrength : undefined;
@@ -2488,6 +3529,7 @@ export function startApp(): void {
           id: uid("asset"),
           name,
           kind,
+          category: folder,
           src,
           frames,
           wiggleStrength: wiggleOn ? wiggleStrength : undefined,
@@ -2499,10 +3541,13 @@ export function startApp(): void {
       }
       pad.lastSavedSrc = src;
       pad.setOnion(src, input("onionToggle").checked);
+      markLibraryDrawingSaved();
       markDirty();
       preloadProject(project, () => renderAll());
       renderLibrary();
     };
+    $("poseDone").addEventListener("click", () => $("saveRunPose").click());
+    $("poseCancel").addEventListener("click", () => closeRunPoseStudio());
     $("saveRunPose").addEventListener("click", () => {
       if (!runPoseEdit) return;
       const hit = findClip(project, runPoseEdit.clipId);
@@ -2520,8 +3565,77 @@ export function startApp(): void {
       preloadProject(project, () => renderStage());
       closeRunPoseStudio();
     });
-    $("saveDrawing").addEventListener("click", () => void saveAsset(false));
-    $("overwriteDrawing").addEventListener("click", () => void saveAsset(true));
+    $("saveDrawing").addEventListener("click", () => {
+      const existing = editingAssetId ? project.assets.find((item) => item.id === editingAssetId) : undefined;
+      if (existing) {
+        $("overwriteCharacterModal").classList.remove("hidden");
+        return;
+      }
+      void saveAsset(false);
+    });
+    $("overwriteCharacterYes").addEventListener("click", () => {
+      $("overwriteCharacterModal").classList.add("hidden");
+      void saveAsset(true);
+    });
+    $("overwriteCharacterNo").addEventListener("click", () => {
+      $("overwriteCharacterModal").classList.add("hidden");
+    });
+    select("saveKind").addEventListener("change", () => syncSaveFolderChoices());
+    $("addLibraryFolder").addEventListener("click", () => openLibraryFolderModal(null));
+    $("libraryFolderCancel").addEventListener("click", () => $("libraryFolderModal").classList.add("hidden"));
+    $("libraryFolderSave").addEventListener("click", () => {
+      const name = input("libraryFolderName").value.trim();
+      if (!name) return;
+      if (isBuiltInLibraryFolder(name)) {
+        toast("That folder name is already used");
+        return;
+      }
+      const folders = project.libraryFolders ?? [];
+      if (libraryFolderEdit) {
+        if (name !== libraryFolderEdit && folders.includes(name)) {
+          toast("That folder name is already used");
+          return;
+        }
+        project.libraryFolders = folders.map((folder) => (folder === libraryFolderEdit ? name : folder));
+        for (const asset of project.assets) {
+          if (asset.category === libraryFolderEdit) asset.category = name;
+        }
+        if (openLibraryFolders.has(libraryFolderEdit)) {
+          openLibraryFolders.delete(libraryFolderEdit);
+          openLibraryFolders.add(name);
+        }
+      } else if (!folders.includes(name)) {
+        project.libraryFolders = [...folders, name];
+      }
+      $("libraryFolderModal").classList.add("hidden");
+      markDirty();
+      renderLibrary();
+    });
+    $("moveLibraryItemCancel").addEventListener("click", () => $("moveLibraryItemModal").classList.add("hidden"));
+    $("moveLibraryItemSave").addEventListener("click", () => {
+      const asset = project.assets.find((item) => item.id === movingLibraryAssetId);
+      if (asset) {
+        asset.category = select("moveLibraryFolder").value;
+        markDirty();
+        renderLibrary();
+      }
+      $("moveLibraryItemModal").classList.add("hidden");
+    });
+    $("deleteLibraryFolderNo").addEventListener("click", () => $("deleteLibraryFolderModal").classList.add("hidden"));
+    $("deleteLibraryFolderYes").addEventListener("click", () => {
+      const folderName = deletingLibraryFolder;
+      if (folderName && !isBuiltInLibraryFolder(folderName)) {
+        project.libraryFolders = (project.libraryFolders ?? []).filter((folder) => folder !== folderName);
+        for (const asset of project.assets) {
+          if (asset.category === folderName) asset.category = defaultLibraryFolder(asset.kind) ?? CHARACTERS_FOLDER;
+        }
+        openLibraryFolders.delete(folderName);
+        markDirty();
+        renderLibrary();
+      }
+      deletingLibraryFolder = null;
+      $("deleteLibraryFolderModal").classList.add("hidden");
+    });
     $("loadFromLibrary").addEventListener("click", () => {
       $("studioLibrary").scrollIntoView({ behavior: "smooth" });
     });
@@ -2623,15 +3737,188 @@ export function startApp(): void {
     });
     input("sfxUpload").addEventListener("change", async () => {
       const file = input("sfxUpload").files?.[0];
+      input("sfxUpload").value = "";
       if (!file) return;
-      const src = await readFileAsDataUrl(file);
-      const buffer = await decodeAudio(audioCtx, src);
-      setAudioBuffer(src, buffer);
-      pushHistory();
-      const item: CustomSfx = { id: uid("sfx"), name: file.name, src, duration: buffer.duration };
-      project.customSfx.push(item);
+      try {
+        const src = await readFileAsDataUrl(file);
+        const buffer = await decodeAudio(audioCtx, src);
+        setAudioBuffer(src, buffer);
+        pendingSfxUpload = {
+          src,
+          duration: buffer.duration,
+          fileName: file.name.replace(/\.[a-z0-9]+$/i, "") || "My sound",
+        };
+        input("sfxUploadName").value = pendingSfxUpload.fileName;
+        fillCategorySelect(select("sfxUploadCategory"), MY_SOUNDS, true);
+        $("sfxNewCategoryWrap").classList.add("hidden");
+        input("sfxNewCategory").value = "";
+        $("sfxUploadModal").classList.remove("hidden");
+      } catch {
+        toast("Could not open that sound");
+      }
+    });
+    select("sfxUploadCategory").addEventListener("change", () => {
+      $("sfxNewCategoryWrap").classList.toggle("hidden", select("sfxUploadCategory").value !== "__new__");
+    });
+    $("sfxUploadCancel").addEventListener("click", () => {
+      pendingSfxUpload = null;
+      $("sfxUploadModal").classList.add("hidden");
+    });
+    $("sfxUploadSave").addEventListener("click", () => {
+      if (!pendingSfxUpload) return;
+      const name = input("sfxUploadName").value.trim() || pendingSfxUpload.fileName;
+      let category = select("sfxUploadCategory").value;
+      if (category === "__new__") {
+        category = input("sfxNewCategory").value.trim();
+        if (!category) {
+          toast("Type a name for the new category");
+          return;
+        }
+      }
+      if (!category) category = MY_SOUNDS;
+      if (category !== MY_SOUNDS && !SOUND_CATEGORIES.some((item) => item.name === category) && !deviceCategories.includes(category)) {
+        deviceCategories.push(category);
+      }
+      const item: CustomSfx = {
+        id: uid("sfx"),
+        name,
+        src: pendingSfxUpload.src,
+        duration: pendingSfxUpload.duration,
+        category,
+      };
+      deviceSounds.push(item);
+      project.customSfx.push({ ...item });
+      project.customCategories = [...deviceCategories];
+      pendingSfxUpload = null;
+      $("sfxUploadModal").classList.add("hidden");
+      openSoundFolders.add(category);
+      void persistSoundLibrary();
       markDirty();
       renderSfx();
+    });
+    $("sfxEditCancel").addEventListener("click", () => {
+      editingCustomSfxId = null;
+      $("sfxEditModal").classList.add("hidden");
+    });
+    $("sfxEditSave").addEventListener("click", () => {
+      const sound = deviceSounds.find((item) => item.id === editingCustomSfxId);
+      if (!sound) return;
+      sound.name = input("sfxEditName").value.trim() || sound.name;
+      sound.category = select("sfxEditCategory").value || MY_SOUNDS;
+      const projectSound = project.customSfx.find((item) => item.id === sound.id);
+      if (projectSound) {
+        projectSound.name = sound.name;
+        projectSound.category = sound.category;
+      }
+      editingCustomSfxId = null;
+      $("sfxEditModal").classList.add("hidden");
+      openSoundFolders.add(sound.category);
+      void persistSoundLibrary();
+      markDirty();
+      renderSfx();
+    });
+    $("sfxEditDelete").addEventListener("click", () => {
+      const sound = deviceSounds.find((item) => item.id === editingCustomSfxId);
+      if (!sound) return;
+      if (!window.confirm(`Delete “${sound.name}”?`)) return;
+      deviceSounds = deviceSounds.filter((item) => item.id !== sound.id);
+      project.customSfx = project.customSfx.filter((item) => item.id !== sound.id);
+      editingCustomSfxId = null;
+      $("sfxEditModal").classList.add("hidden");
+      void persistSoundLibrary();
+      markDirty();
+      renderSfx();
+    });
+    input("stickerUpload").addEventListener("change", async () => {
+      const file = input("stickerUpload").files?.[0];
+      input("stickerUpload").value = "";
+      if (!file) return;
+      const okType = /image\/(png|webp|gif|svg\+xml)/i.test(file.type) || /\.(png|webp|gif|svg)$/i.test(file.name);
+      if (!okType) {
+        toast("Please choose a PNG, WebP, GIF, or SVG sticker");
+        return;
+      }
+      const src = await readFileAsDataUrl(file);
+      pendingStickerUpload = { src, fileName: file.name.replace(/\.[a-z0-9]+$/i, "") || "My sticker" };
+      input("stickerUploadName").value = pendingStickerUpload.fileName;
+      fillStickerCategorySelect(select("stickerUploadCategory"), MY_STICKERS, true);
+      $("stickerNewCategoryWrap").classList.add("hidden");
+      input("stickerNewCategory").value = "";
+      $("stickerUploadModal").classList.remove("hidden");
+    });
+    select("stickerUploadCategory").addEventListener("change", () => {
+      $("stickerNewCategoryWrap").classList.toggle("hidden", select("stickerUploadCategory").value !== "__new__");
+    });
+    $("stickerUploadCancel").addEventListener("click", () => {
+      pendingStickerUpload = null;
+      $("stickerUploadModal").classList.add("hidden");
+    });
+    $("stickerUploadSave").addEventListener("click", () => {
+      if (!pendingStickerUpload) return;
+      const name = input("stickerUploadName").value.trim() || pendingStickerUpload.fileName;
+      let category = select("stickerUploadCategory").value;
+      if (category === "__new__") {
+        category = input("stickerNewCategory").value.trim();
+        if (!category) {
+          toast("Type a name for the new category");
+          return;
+        }
+      }
+      if (!category) category = MY_STICKERS;
+      if (category !== MY_STICKERS && !STICKER_CATEGORIES.some((item) => item.name === category) && !deviceStickerCategories.includes(category)) {
+        deviceStickerCategories.push(category);
+      }
+      const sticker: LibrarySticker = { id: uid("sticker"), name, src: pendingStickerUpload.src, category };
+      deviceStickers.push(sticker);
+      project.stickerCategories = [...deviceStickerCategories];
+      pendingStickerUpload = null;
+      $("stickerUploadModal").classList.add("hidden");
+      openStickerFolders.add(category);
+      void persistStickerLibrary();
+      markDirty();
+      renderStickers();
+    });
+    $("stickerEditCancel").addEventListener("click", () => {
+      editingStickerId = null;
+      $("stickerEditModal").classList.add("hidden");
+    });
+    $("stickerEditSave").addEventListener("click", () => {
+      const sticker = deviceStickers.find((item) => item.id === editingStickerId);
+      if (!sticker) return;
+      sticker.name = input("stickerEditName").value.trim() || sticker.name;
+      sticker.category = select("stickerEditCategory").value || MY_STICKERS;
+      const asset = project.assets.find((item) => item.id === sticker.id);
+      if (asset) {
+        asset.name = sticker.name;
+        asset.category = sticker.category;
+      }
+      for (const track of project.tracks) {
+        for (const clip of track.clips) {
+          if (clip.assetId === sticker.id) clip.name = sticker.name;
+        }
+      }
+      editingStickerId = null;
+      $("stickerEditModal").classList.add("hidden");
+      openStickerFolders.add(sticker.category);
+      void persistStickerLibrary();
+      markDirty();
+      renderAll();
+    });
+    $("stickerEditDelete").addEventListener("click", () => {
+      const sticker = deviceStickers.find((item) => item.id === editingStickerId);
+      if (!sticker) return;
+      if (!window.confirm(`Delete “${sticker.name}”?`)) return;
+      deviceStickers = deviceStickers.filter((item) => item.id !== sticker.id);
+      project.assets = project.assets.filter((asset) => asset.id !== sticker.id);
+      for (const track of project.tracks) {
+        track.clips = track.clips.filter((clip) => clip.assetId !== sticker.id);
+      }
+      if (selectedClipId && !findClip(project, selectedClipId)) selectedClipId = null;
+      editingStickerId = null;
+      $("stickerEditModal").classList.add("hidden");
+      void persistStickerLibrary();
+      markDirty();
+      renderAll();
     });
     input("photoUpload").addEventListener("change", async () => {
       const file = input("photoUpload").files?.[0];
@@ -2921,6 +4208,108 @@ export function startApp(): void {
     renderAll();
   }
 
+  function bindItemMenu(): void {
+    document.addEventListener(
+      "pointerdown",
+      (event) => {
+        if ($("itemContextMenu").classList.contains("hidden")) return;
+        const target = event.target;
+        if (target instanceof Node && $("itemContextMenu").contains(target)) return;
+        closeItemMenu();
+      },
+      true,
+    );
+    $("replaceSoundCancel").addEventListener("click", () => {
+      replaceClipId = null;
+      $("replaceSoundModal").classList.add("hidden");
+    });
+    $("replaceSoundUpload").addEventListener("click", () => {
+      $("replaceSoundModal").classList.add("hidden");
+      input("replaceAudioInput").click();
+    });
+    input("replaceImageInput").addEventListener("change", async () => {
+      const file = input("replaceImageInput").files?.[0];
+      input("replaceImageInput").value = "";
+      const clipId = replaceClipId;
+      replaceClipId = null;
+      if (!file || !clipId) return;
+      const hit = clipById(clipId);
+      if (!hit || hit.track.locked) {
+        toast("This track is locked");
+        return;
+      }
+      const asset = hit.clip.assetId ? project.assets.find((item) => item.id === hit.clip.assetId) : null;
+      const kind = asset?.kind === "sticker" ? "sticker" : "photo";
+      const ok =
+        kind === "sticker"
+          ? /image\/(png|webp|gif|svg\+xml)/i.test(file.type) || /\.(png|webp|gif|svg)$/i.test(file.name)
+          : file.type.startsWith("image/");
+      if (!ok) {
+        toast(kind === "sticker" ? "Please choose a PNG, WebP, GIF, or SVG sticker" : "Please choose a picture");
+        return;
+      }
+      const src = await readFileAsDataUrl(file);
+      pushHistory();
+      replaceClipImage(project, hit.clip, src, file.name.replace(/\.[a-z0-9]+$/i, "") || hit.clip.name, kind);
+      markDirty();
+      preloadProject(project, () => renderAll());
+      renderAll();
+    });
+    input("replaceAudioInput").addEventListener("change", async () => {
+      const file = input("replaceAudioInput").files?.[0];
+      input("replaceAudioInput").value = "";
+      const clipId = replaceClipId;
+      replaceClipId = null;
+      if (!file || !clipId) return;
+      const hit = clipById(clipId);
+      if (!hit || hit.track.locked) {
+        toast("This track is locked");
+        return;
+      }
+      try {
+        const src = await readFileAsDataUrl(file);
+        const buffer = await decodeAudio(audioCtx, src);
+        setAudioBuffer(src, buffer);
+        if (hit.track.kind === "sfx") {
+          const custom: CustomSfx = {
+            id: uid("sfx"),
+            name: file.name.replace(/\.[a-z0-9]+$/i, "") || "My sound",
+            src,
+            duration: buffer.duration,
+            category: MY_SOUNDS,
+          };
+          deviceSounds.push(custom);
+          project.customSfx.push({ ...custom });
+          void persistSoundLibrary();
+          await applyAudioReplace(clipId, {
+            name: custom.name,
+            src,
+            duration: buffer.duration,
+            sfxId: "custom",
+            customSfxId: custom.id,
+          });
+          return;
+        }
+        const item: SoundtrackItem = {
+          id: uid("snd"),
+          name: file.name.replace(/\.[a-z0-9]+$/i, "") || "Recording",
+          src,
+          duration: buffer.duration,
+          kind: "music",
+        };
+        project.soundtrack.push(item);
+        await applyAudioReplace(clipId, {
+          name: item.name,
+          src,
+          duration: buffer.duration,
+          soundtrackId: item.id,
+        });
+      } catch {
+        toast("Could not read that sound");
+      }
+    });
+  }
+
   function bindChrome(): void {
     document.querySelectorAll<HTMLButtonElement>(".tab").forEach((tab) => {
       tab.addEventListener("click", () => {
@@ -2974,6 +4363,14 @@ export function startApp(): void {
     $("btnPrevKey").addEventListener("click", () => jumpKeyframe(-1));
     $("btnNextKey").addEventListener("click", () => jumpKeyframe(1));
     $("btnSplitClip").addEventListener("click", splitSelected);
+    $("btnToggleLock").addEventListener("click", () => {
+      const track = selectedLockTrack();
+      if (!track) return;
+      pushHistory();
+      track.locked = !track.locked;
+      markDirty();
+      renderAll();
+    });
     $("btnUndo").addEventListener("click", undo);
     $("btnRedo").addEventListener("click", redo);
     $("btnHome").addEventListener("click", () => {
@@ -3189,6 +4586,7 @@ export function startApp(): void {
         renderShortcuts();
         return;
       }
+      if (event.key === "Escape") closeItemMenu();
       if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
       if (view !== "editor") return;
       if (!$("drawStudio").classList.contains("hidden")) {
@@ -3274,9 +4672,28 @@ export function startApp(): void {
       mouthIndexFor: (rig: unknown, project: unknown, time: number, characterTrack?: unknown) =>
         mouthIndexFor(rig as never, project as never, time, getAudioBuffer, characterTrack as never),
     };
+    const library = await loadSoundLibrary();
+    deviceSounds = library.sounds;
+    deviceCategories = library.categories;
+    const stickers = await loadStickerLibrary();
+    deviceStickers = stickers.stickers;
+    deviceStickerCategories = stickers.categories;
+    const creditList = $("soundCreditList");
+    for (const sound of LIBRARY_SOUNDS) {
+      const item = document.createElement("li");
+      const link = document.createElement("a");
+      link.href = sound.sourcePage;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = `${sound.name} — ${sound.sourcePage.replace(/^https:\/\//, "")}`;
+      item.append(link);
+      creditList.append(item);
+    }
     bindInspector();
     bindStage();
     bindTimeline();
+    bindItemMenu();
+
     bindDraw();
     bindSoundtrack();
     bindChrome();

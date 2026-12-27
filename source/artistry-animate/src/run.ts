@@ -42,15 +42,6 @@ export function runProgress(clip: Clip, time: number): number {
   return local / clip.duration;
 }
 
-function mix(a: Transform, b: Transform, t: number): Transform {
-  return {
-    x: a.x + (b.x - a.x) * t,
-    y: a.y + (b.y - a.y) * t,
-    scale: a.scale + (b.scale - a.scale) * t,
-    rotation: a.rotation + (b.rotation - a.rotation) * t,
-  };
-}
-
 export function runPoseIndex(clip: Clip, time: number): number {
   const poses = clip.run?.poses ?? [];
   if (poses.length === 0) return 0;
@@ -69,11 +60,9 @@ export function runBounceOffset(clip: Clip, time: number, scale: number): number
 }
 
 export function runTransformAt(clip: Clip, time: number, withBounce = true): Transform {
-  const start = runStartTransform(clip);
-  const end = runEndTransform(clip);
-  const mixed = mix(start, end, runProgress(clip, time));
-  if (withBounce) mixed.y += runBounceOffset(clip, time, mixed.scale);
-  return mixed;
+  const keyed = transformAt(clip, time);
+  if (withBounce && runIsActive(clip)) keyed.y += runBounceOffset(clip, time, keyed.scale);
+  return keyed;
 }
 
 export function clipPoseTransform(clip: Clip, time: number): Transform {
@@ -158,20 +147,11 @@ export function splitRunCycle(clip: Clip, localSplit: number): { left?: RunCycle
 }
 
 export function clipEndTransform(clip: Clip): Transform {
-  if (runIsActive(clip) || clip.run?.enabled) return runEndTransform(clip);
   return transformAt(clip, clip.start + clip.duration);
 }
 
-export function syncTouchingStarts(track: Track): void {
-  const sorted = [...track.clips].sort((a, b) => a.start - b.start);
-  for (let i = 0; i < sorted.length - 1; i += 1) {
-    const prev = sorted[i]!;
-    const next = sorted[i + 1]!;
-    if (Math.abs(prev.start + prev.duration - next.start) >= 1 / 20) continue;
-    if (!prev.run?.enabled) continue;
-    const end = runEndTransform(prev);
-    setRunStart(next, end);
-  }
+export function syncTouchingStarts(_track: Track): void {
+  // Run only swaps pose drawings. Neighboring pieces keep their own keyframes.
 }
 
 export function normalizeRunCycle(raw: unknown): RunCycle | undefined {

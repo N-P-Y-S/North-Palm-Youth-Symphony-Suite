@@ -1,6 +1,8 @@
 import { makeSampleTalkTrack } from "./audio";
 import { uid } from "./ids";
 import { cloneTransform, defaultCamera } from "./keyframes";
+import { librarySound, soundFileUrl } from "./sound-library";
+import { normalizeLibraryFolders } from "./library-folders";
 import { createStarterLibrary, findAsset } from "./stick";
 import type { Aspect, CameraKeyframe, Clip, Interp, Project, Track, TrackKind, Transform, TransformKeyframe } from "./types";
 import { DEFAULT_TALK_SENSITIVITY, LANDSCAPE, MAX_TRACKS_PER_KIND, PORTRAIT } from "./types";
@@ -92,7 +94,7 @@ export function canAddTrack(project: Project, kind: TrackKind): boolean {
 
 export function createEmptyProject(title: string, aspect: Aspect, folderId: string | null = null): Project {
   const size = aspect === "portrait" ? PORTRAIT : LANDSCAPE;
-  return {
+  const project: Project = {
     version: 3,
     id: uid("project"),
     title: title.trim() || "Untitled Story",
@@ -108,7 +110,10 @@ export function createEmptyProject(title: string, aspect: Aspect, folderId: stri
     voiceover: null,
     updatedAt: Date.now(),
     folderId,
+    libraryFolders: [],
   };
+  normalizeLibraryFolders(project);
+  return project;
 }
 
 function keys(points: { t: number; transform: Transform; interp?: Interp }[]): TransformKeyframe[] {
@@ -256,12 +261,27 @@ export function createSampleProject(): Project {
     }),
   );
 
-  sfx.clips.push(
-    makeClip({ name: "Whoosh", start: 0.05, duration: 0.4, sfxId: "whoosh", transform: defaultTransform(project) }),
-    makeClip({ name: "Pop", start: 1.5, duration: 0.2, sfxId: "pop", transform: defaultTransform(project) }),
-    makeClip({ name: "Sting", start: 5.4, duration: 0.7, sfxId: "sting", transform: defaultTransform(project) }),
-    makeClip({ name: "Sparkle", start: 8.3, duration: 0.5, sfxId: "sparkle", transform: defaultTransform(project) }),
-  );
+  const sampleSounds = [
+    { id: "comical-whoosh", start: 0.05 },
+    { id: "cork-pop", start: 1.5 },
+    { id: "ba-dum-tss", start: 5.4 },
+    { id: "bell-ding", start: 8.3 },
+  ];
+  for (const item of sampleSounds) {
+    const sound = librarySound(item.id);
+    if (!sound) continue;
+    sfx.clips.push(
+      makeClip({
+        name: sound.name,
+        start: item.start,
+        duration: sound.duration,
+        sfxId: sound.id,
+        audioSrc: soundFileUrl(sound.file),
+        audioDuration: sound.duration,
+        transform: defaultTransform(project),
+      }),
+    );
+  }
 
   return project;
 }

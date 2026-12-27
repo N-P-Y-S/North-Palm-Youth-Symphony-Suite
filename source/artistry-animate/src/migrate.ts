@@ -1,6 +1,9 @@
 import { uid } from "./ids";
 import { cloneTransform, defaultCamera, normalizeCamera } from "./keyframes";
 import { defaultTracks, makeClip } from "./project";
+import { librarySound, MY_SOUNDS, remapOldSfxId, soundFileUrl } from "./sound-library";
+import { normalizeLibraryFolders } from "./library-folders";
+import { MY_STICKERS } from "./sticker-library";
 import { normalizeTalksWith } from "./talks-with";
 import { normalizeRunCycle } from "./run";
 import type {
@@ -73,6 +76,32 @@ function ensureTracks(tracks: Track[] | undefined): Track[] {
   return next;
 }
 
+function normalizeProjectSounds(project: Project): void {
+  for (const track of project.tracks) {
+    if (track.kind !== "sfx") continue;
+    for (const clip of track.clips) {
+      if (!clip.sfxId || clip.sfxId === "custom" || clip.audioSrc) continue;
+      const mapped = remapOldSfxId(clip.sfxId);
+      if (!mapped) {
+        clip.sfxId = undefined;
+        continue;
+      }
+      const sound = librarySound(mapped);
+      if (!sound) {
+        clip.sfxId = undefined;
+        continue;
+      }
+      clip.sfxId = sound.id;
+      clip.audioSrc = soundFileUrl(sound.file);
+      clip.audioDuration = sound.duration;
+      clip.duration = Math.max(clip.duration, sound.duration);
+      if (!clip.name || clip.name === "Whoosh" || clip.name === "Pop" || clip.name === "Sting" || clip.name === "Sparkle") {
+        clip.name = sound.name;
+      }
+    }
+  }
+}
+
 function normalizeClip(track: Track, clip: Clip): void {
   clip.transitionOut = clip.transitionOut ?? "cut";
   clip.run = normalizeRunCycle(clip.run);
@@ -134,10 +163,18 @@ function toV3(
     aspect: project.aspect === "portrait" ? "portrait" : "landscape",
     width: project.width || 1280,
     height: project.height || 720,
-    assets: normalizeAssets(project.assets),
+    assets: normalizeAssets(project.assets).map((asset) =>
+      asset.kind === "sticker" ? { ...asset, category: asset.category?.trim() || MY_STICKERS } : asset,
+    ),
     tracks: ensureTracks(project.tracks),
     soundtrack: project.soundtrack ?? [],
-    customSfx: project.customSfx ?? [],
+    customSfx: (project.customSfx ?? []).map((item) => ({
+      ...item,
+      category: item.category?.trim() || MY_SOUNDS,
+    })),
+    customCategories: project.customCategories ?? [],
+    stickerCategories: project.stickerCategories ?? [],
+    libraryFolders: project.libraryFolders ?? [],
     talkSensitivity: project.talkSensitivity ?? DEFAULT_TALK_SENSITIVITY,
     voiceover: project.voiceover ?? null,
     updatedAt: project.updatedAt || Date.now(),
@@ -153,6 +190,8 @@ function toV3(
     for (const clip of track.clips) normalizeClip(track, clip);
   }
   normalizeTalksWith(next);
+  normalizeProjectSounds(next);
+  normalizeLibraryFolders(next);
   return next;
 }
 
@@ -166,7 +205,13 @@ export function migrateProject(raw: unknown): Project | null {
     return toV3({
       ...project,
       soundtrack: project.soundtrack ?? [],
-      customSfx: project.customSfx ?? [],
+      customSfx: (project.customSfx ?? []).map((item) => ({
+        ...item,
+        category: item.category?.trim() || MY_SOUNDS,
+      })),
+      customCategories: data.customCategories ?? [],
+      stickerCategories: data.stickerCategories ?? [],
+      libraryFolders: data.libraryFolders ?? [],
       talkSensitivity: project.talkSensitivity ?? DEFAULT_TALK_SENSITIVITY,
       voiceover: project.voiceover ?? null,
       tracks: ensureTracks(project.tracks),

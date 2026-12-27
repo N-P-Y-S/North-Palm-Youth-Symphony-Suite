@@ -71,12 +71,17 @@ export function preloadProject(project: Project, onReady?: () => void): void {
 }
 
 export function projectDuration(project: Project): number {
-  let end = 8;
+  let end = 0;
   for (const track of project.tracks) {
-    for (const clip of track.clips) end = Math.max(end, clip.start + clip.duration);
+    for (const clip of track.clips) {
+      let clipEnd = clip.start + clip.duration;
+      for (const key of clip.keyframes ?? []) clipEnd = Math.max(clipEnd, clip.start + key.t);
+      for (const key of clip.cameraKeyframes ?? []) clipEnd = Math.max(clipEnd, clip.start + key.t);
+      end = Math.max(end, clipEnd);
+    }
   }
-  for (const item of project.soundtrack) end = Math.max(end, item.duration);
   if (project.voiceover) end = Math.max(end, project.voiceover.duration);
+  if (end <= 0) return 0;
   return Math.ceil(end * 24) / 24;
 }
 
