@@ -109,6 +109,14 @@ import { BUILTIN_STICKERS, MY_STICKERS, STICKER_CATEGORIES, type LibrarySticker 
 import { attachScrollSlider, syncAllScrollSliders } from "./scroll-slider";
 import { makeWiggleFrames } from "./stick";
 import { trimClipEnd, trimClipStart } from "./clip-trim";
+import {
+  contextMenuActions,
+  duplicateAudioClip,
+  duplicateVisualClip,
+  itemMenuKind,
+  replaceClipAudio,
+  replaceClipImage,
+} from "./item-actions";
 import { clampWiggleStrength, DEFAULT_WIGGLE_STRENGTH } from "./wiggle";
 import type {
   Aspect,
@@ -178,6 +186,13 @@ export function startApp(): void {
   let selectedAssetId: string | null = null;
   let selectedClipId: string | null = null;
   let selectedTrackId: string | null = null;
+  let contextClipId: string | null = null;
+  let replaceClipId: string | null = null;
+  let itemPressTimer = 0;
+  let itemPress: { x: number; y: number; pointerId: number } | null = null;
+  let itemPressOpened = false;
+  let lastItemTap: { t: number; x: number; y: number } | null = null;
+  let lastMenuOpenAt = 0;
   let pxPerSec = 80;
   let timelineCssWidth = 900;
   let timelineCssHeight = 200;
@@ -1533,8 +1548,28 @@ export function startApp(): void {
     placeAssetAt(asset);
   }
 
+  function selectedLockTrack(): Track | null {
+    const hit = currentSelection();
+    if (hit) return hit.track;
+    if (!selectedTrackId) return null;
+    return project.tracks.find((track) => track.id === selectedTrackId) ?? null;
+  }
+
+  function syncLockButton(): void {
+    const track = selectedLockTrack();
+    const locked = Boolean(track?.locked);
+    button("btnToggleLock").disabled = !track;
+    $("lockIconOpen").classList.toggle("hidden", locked);
+    $("lockIconClosed").classList.toggle("hidden", !locked);
+    const label = !track ? "Lock track" : locked ? "Unlock track" : "Lock track";
+    button("btnToggleLock").title = label;
+    button("btnToggleLock").setAttribute("aria-label", label);
+    button("btnToggleLock").setAttribute("aria-pressed", locked ? "true" : "false");
+  }
+
   function renderInspector(): void {
     const hit = currentSelection();
+    syncLockButton();
     $("selectionEmpty").hidden = Boolean(hit);
     $("inspector").hidden = !hit;
     if (!hit) return;
@@ -1611,26 +1646,26 @@ export function startApp(): void {
     ctx.lineCap = "round";
     if (locked) {
       ctx.beginPath();
-      ctx.roundRect(x + 1, y + 7, 12, 9, 1.6);
+      ctx.roundRect(x + 1, y + 8, 16, 12, 2);
       ctx.fill();
       ctx.beginPath();
-      ctx.moveTo(x + 4, y + 7);
-      ctx.lineTo(x + 4, y + 4.2);
-      ctx.arc(x + 7, y + 4.2, 3, Math.PI, 0);
-      ctx.lineTo(x + 10, y + 7);
+      ctx.moveTo(x + 5, y + 8);
+      ctx.lineTo(x + 5, y + 4.4);
+      ctx.arc(x + 9, y + 4.4, 4, Math.PI, 0);
+      ctx.lineTo(x + 13, y + 8);
       ctx.stroke();
       ctx.fillStyle = document.documentElement.dataset.theme === "dark" ? "#0b1a2e" : "#ffffff";
       ctx.beginPath();
-      ctx.arc(x + 7, y + 11.2, 1.15, 0, Math.PI * 2);
+      ctx.arc(x + 9, y + 13.4, 1.4, 0, Math.PI * 2);
       ctx.fill();
     } else {
       ctx.beginPath();
-      ctx.roundRect(x + 1, y + 7, 12, 9, 1.6);
+      ctx.roundRect(x + 1, y + 8, 16, 12, 2);
       ctx.stroke();
       ctx.beginPath();
-      ctx.moveTo(x + 4, y + 7);
-      ctx.lineTo(x + 4, y + 3.4);
-      ctx.arc(x + 7.4, y + 3.4, 3.2, Math.PI, Math.PI * 0.08);
+      ctx.moveTo(x + 5, y + 8);
+      ctx.lineTo(x + 5, y + 3.6);
+      ctx.arc(x + 9.4, y + 3.6, 4.2, Math.PI, Math.PI * 0.08);
       ctx.stroke();
     }
     ctx.restore();
@@ -1650,11 +1685,11 @@ export function startApp(): void {
     const talking = track.kind === "voice" ? charactersTalkingWith(project, track.id) : [];
     ctx.fillStyle = colors.label;
     ctx.font = '12px "Plus Jakarta Sans", "Segoe UI", sans-serif';
-    ctx.fillText(track.name, 28, talking.length ? y + 17 : y + 24, LABEL_W - 54);
+    ctx.fillText(track.name, 32, talking.length ? y + 17 : y + 24, LABEL_W - 58);
     if (!talking.length) return;
     ctx.globalAlpha = 0.78;
     ctx.font = '10px "Plus Jakarta Sans", "Segoe UI", sans-serif';
-    ctx.fillText(talking.join(", "), 28, y + 32, LABEL_W - 54);
+    ctx.fillText(talking.join(", "), 32, y + 32, LABEL_W - 58);
     ctx.globalAlpha = track.locked ? 0.72 : 1;
   }
 
@@ -1746,7 +1781,7 @@ export function startApp(): void {
       ctx.fillRect(0, y, width, ROW_H);
       ctx.fillStyle = colors.label;
       ctx.globalAlpha = track.locked ? 0.72 : 1;
-      drawPadlock(ctx, 7, y + 11, Boolean(track.locked), colors.label);
+      drawPadlock(ctx, 6, y + 8, Boolean(track.locked), colors.label);
       paintTrackLabel(ctx, track, y, colors);
       ctx.globalAlpha = 1;
       if (track.kind !== "camera") {
@@ -1984,7 +2019,7 @@ export function startApp(): void {
     };
   }
 
-  function timelineHit(event: PointerEvent): { clip: Clip | null; track: Track | null; edge: "" | "start" | "end"; keyT: number | null } {
+  function timelineHit(event: PointerEvent | MouseEvent): { clip: Clip | null; track: Track | null; edge: "" | "start" | "end"; keyT: number | null } {
     const { x, y } = canvasXY(event);
     if (y < HEADER_H) return { clip: null, track: null, edge: "", keyT: null };
     const index = Math.floor((y - HEADER_H) / ROW_H);
@@ -2271,15 +2306,288 @@ export function startApp(): void {
     }
   }
 
+  function closeItemMenu(): void {
+    $("itemContextMenu").classList.add("hidden");
+    contextClipId = null;
+  }
+
+  function placeItemMenu(clientX: number, clientY: number): void {
+    const menu = $("itemContextMenu");
+    menu.classList.remove("hidden");
+    const width = menu.offsetWidth;
+    const height = menu.offsetHeight;
+    const left = Math.max(8, Math.min(clientX, window.innerWidth - width - 8));
+    const top = Math.max(8, Math.min(clientY, window.innerHeight - height - 8));
+    menu.style.left = `${left}px`;
+    menu.style.top = `${top}px`;
+  }
+
+  function openItemMenu(clientX: number, clientY: number, track: Track, clip: Clip): void {
+    const now = performance.now();
+    if (now - lastMenuOpenAt < 280 && contextClipId === clip.id && !$("itemContextMenu").classList.contains("hidden")) return;
+    lastMenuOpenAt = now;
+    const asset = clip.assetId ? project.assets.find((item) => item.id === clip.assetId) : null;
+    const kind = itemMenuKind(track, clip, asset);
+    if (!kind) return;
+    selectedClipId = clip.id;
+    selectedTrackId = track.id;
+    contextClipId = clip.id;
+    const menu = $("itemContextMenu");
+    menu.replaceChildren();
+    if (track.locked) {
+      const note = document.createElement("p");
+      note.className = "lock-note";
+      note.textContent = "🔒 This track is locked";
+      menu.append(note);
+    }
+    for (const action of contextMenuActions(kind)) {
+      const item = document.createElement("button");
+      item.type = "button";
+      item.setAttribute("role", "menuitem");
+      item.dataset.testid = `item-menu-${action.id}`;
+      item.textContent = action.label;
+      item.disabled = Boolean(track.locked);
+      item.addEventListener("click", () => {
+        closeItemMenu();
+        void runItemAction(action.id, track.id, clip.id);
+      });
+      menu.append(item);
+    }
+    renderAll();
+    placeItemMenu(clientX, clientY);
+  }
+
+  function clipById(clipId: string): { track: Track; clip: Clip } | null {
+    return findClip(project, clipId);
+  }
+
+  async function runItemAction(action: string, trackId: string, clipId: string): Promise<void> {
+    const hit = clipById(clipId);
+    if (!hit || hit.track.id !== trackId) return;
+    if (hit.track.locked) {
+      toast("This track is locked");
+      return;
+    }
+    if (action === "delete") {
+      selectedClipId = hit.clip.id;
+      selectedTrackId = hit.track.id;
+      eraseSelected();
+      return;
+    }
+    if (action === "edit") {
+      selectedClipId = hit.clip.id;
+      selectedTrackId = hit.track.id;
+      if (hit.track.kind === "text") {
+        renderAll();
+        input("clipText").focus();
+        input("clipText").select();
+        return;
+      }
+      const asset = project.assets.find((item) => item.id === hit.clip.assetId);
+      if (asset && (asset.kind === "pose" || asset.kind === "prop" || asset.kind === "mouth")) openStudio(asset);
+      else toast("This drawing cannot be edited here");
+      return;
+    }
+    if (action === "duplicate") {
+      pushHistory();
+      if (hit.track.kind === "voice" || hit.track.kind === "sfx") {
+        const placed = duplicateAudioClip(project, hit.track, hit.clip);
+        if (!placed) {
+          toast("This track is locked");
+          return;
+        }
+        selectedClipId = placed.clip.id;
+        selectedTrackId = placed.track.id;
+      } else {
+        const copy = duplicateVisualClip(hit.clip);
+        hit.track.clips.push(copy);
+        selectedClipId = copy.id;
+        selectedTrackId = hit.track.id;
+      }
+      markDirty();
+      renderAll();
+      return;
+    }
+    if (action === "replace") {
+      replaceClipId = hit.clip.id;
+      if (hit.track.kind === "voice" || hit.track.kind === "sfx") openReplaceSound(hit.track, hit.clip);
+      else input("replaceImageInput").click();
+    }
+  }
+
+  function openReplaceSound(track: Track, clip: Clip): void {
+    const list = $("replaceSoundList");
+    list.replaceChildren();
+    const choices: { name: string; apply: () => void }[] = [];
+    if (track.kind === "sfx") {
+      for (const sound of LIBRARY_SOUNDS) {
+        choices.push({
+          name: sound.name,
+          apply: () => {
+            void applyAudioReplace(clip.id, {
+              name: sound.name,
+              src: soundFileUrl(sound.file),
+              duration: sound.duration,
+              sfxId: sound.id,
+            });
+          },
+        });
+      }
+      for (const sound of deviceSounds) {
+        choices.push({
+          name: sound.name,
+          apply: () => {
+            if (!project.customSfx.some((item) => item.id === sound.id)) project.customSfx.push({ ...sound });
+            void applyAudioReplace(clip.id, {
+              name: sound.name,
+              src: sound.src,
+              duration: sound.duration,
+              sfxId: "custom",
+              customSfxId: sound.id,
+            });
+          },
+        });
+      }
+    } else {
+      for (const sound of project.soundtrack) {
+        choices.push({
+          name: sound.name,
+          apply: () => {
+            void applyAudioReplace(clip.id, {
+              name: sound.name,
+              src: sound.src,
+              duration: sound.duration,
+              soundtrackId: sound.id,
+            });
+          },
+        });
+      }
+    }
+    if (!choices.length) {
+      const empty = document.createElement("p");
+      empty.className = "hint";
+      empty.textContent = "No other sounds yet. Upload a file to replace this clip.";
+      list.append(empty);
+    }
+    for (const choice of choices) {
+      const row = document.createElement("button");
+      row.type = "button";
+      row.textContent = choice.name;
+      row.addEventListener("click", () => {
+        $("replaceSoundModal").classList.add("hidden");
+        choice.apply();
+      });
+      list.append(row);
+    }
+    $("replaceSoundModal").classList.remove("hidden");
+  }
+
+  async function applyAudioReplace(
+    clipId: string,
+    next: { name: string; src: string; duration: number; sfxId?: string; customSfxId?: string; soundtrackId?: string },
+  ): Promise<void> {
+    const hit = clipById(clipId);
+    if (!hit || hit.track.locked) return;
+    pushHistory();
+    replaceClipAudio(hit.clip, next);
+    try {
+      const buffer = await decodeAudio(audioCtx, next.src);
+      setAudioBuffer(next.src, buffer);
+      hit.clip.audioDuration = buffer.duration;
+      hit.clip.duration = Math.max(1 / 24, buffer.duration);
+    } catch {
+      /* keep the listed duration if the file cannot be decoded again */
+    }
+    markDirty();
+    renderAll();
+  }
+
+  function cancelItemPress(): void {
+    if (itemPressTimer) window.clearTimeout(itemPressTimer);
+    itemPressTimer = 0;
+    itemPress = null;
+  }
+
+  function armItemPress(event: PointerEvent, open: () => void): void {
+    cancelItemPress();
+    itemPressOpened = false;
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    itemPress = { x: event.clientX, y: event.clientY, pointerId: event.pointerId };
+    itemPressTimer = window.setTimeout(() => {
+      itemPressTimer = 0;
+      itemPressOpened = true;
+      open();
+    }, 500);
+  }
+
+  function trackItemPressMove(event: PointerEvent): void {
+    if (!itemPress || itemPress.pointerId !== event.pointerId) return;
+    if (Math.hypot(event.clientX - itemPress.x, event.clientY - itemPress.y) > 8) cancelItemPress();
+  }
+
+  function finishItemTap(event: PointerEvent, open: () => void): void {
+    const press = itemPress;
+    const opened = itemPressOpened;
+    cancelItemPress();
+    itemPressOpened = false;
+    if (opened) {
+      lastItemTap = null;
+      return;
+    }
+    if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 8) {
+      lastItemTap = null;
+      return;
+    }
+    const now = performance.now();
+    if (
+      lastItemTap &&
+      now - lastItemTap.t < 320 &&
+      Math.hypot(event.clientX - lastItemTap.x, event.clientY - lastItemTap.y) < 16
+    ) {
+      lastItemTap = null;
+      open();
+      return;
+    }
+    lastItemTap = { t: now, x: event.clientX, y: event.clientY };
+  }
+
+  function stageItemAt(clientX: number, clientY: number): { track: Track; clip: Clip } | null {
+    const rect = stage.getBoundingClientRect();
+    const point = {
+      x: ((clientX - rect.left) / rect.width) * stage.width,
+      y: ((clientY - rect.top) / rect.height) * stage.height,
+    };
+    const hit = hitTest(project, stageTime(), point.x, point.y, selectedClipId);
+    return hit ? { track: hit.track, clip: hit.clip } : null;
+  }
+
   function bindStage(): void {
+    stage.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      const hit = stageItemAt(event.clientX, event.clientY);
+      if (hit) openItemMenu(event.clientX, event.clientY, hit.track, hit.clip);
+    });
     stage.addEventListener("pointerdown", (event) => {
+      if (event.button === 2) return;
+      closeItemMenu();
       stage.setPointerCapture(event.pointerId);
       pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
       stageDrag.historyPushed = false;
       if (pointers.size === 2) {
+        cancelItemPress();
         beginPinch();
         return;
       }
+      armItemPress(event, () => {
+        const hit = stageItemAt(event.clientX, event.clientY);
+        if (!hit || cameraMode) {
+          itemPressOpened = false;
+          return;
+        }
+        stageDrag.mode = "";
+        stageDrag.moved = false;
+        openItemMenu(event.clientX, event.clientY, hit.track, hit.clip);
+      });
       const point = canvasPoint(stage, event);
       const at = stageTime();
       if (cameraMode) {
@@ -2330,6 +2638,8 @@ export function startApp(): void {
       renderAll();
     });
     stage.addEventListener("pointermove", (event) => {
+      trackItemPressMove(event);
+      if (itemPressOpened) return;
       if (pointers.has(event.pointerId)) pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
       if (pointers.size === 2 && pinchStart > 0) {
         const pts = [...pointers.values()];
@@ -2422,6 +2732,14 @@ export function startApp(): void {
       stageDrag.mode = "";
       stageDrag.moved = false;
       stageDrag.historyPushed = false;
+      if (event.type === "pointerup") {
+        finishItemTap(event, () => {
+          const hit = stageItemAt(event.clientX, event.clientY);
+          if (hit) openItemMenu(event.clientX, event.clientY, hit.track, hit.clip);
+        });
+      } else {
+        cancelItemPress();
+      }
     };
     stage.addEventListener("pointerup", end);
     stage.addEventListener("pointercancel", end);
@@ -2587,16 +2905,33 @@ export function startApp(): void {
 
   function bindTimeline(): void {
     timeline.style.touchAction = "none";
+    timeline.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      const hit = timelineHit(event);
+      if (hit.clip && hit.track) openItemMenu(event.clientX, event.clientY, hit.track, hit.clip);
+    });
     timeline.addEventListener("pointerdown", (event) => {
+      if (event.button === 2) return;
+      closeItemMenu();
       hideTimelineTip();
       $("transitionPopover").classList.add("hidden");
       $("trackMenu").classList.add("hidden");
       timeline.setPointerCapture(event.pointerId);
+      armItemPress(event, () => {
+        const hit = timelineHit(event);
+        if (!hit.clip || !hit.track) {
+          itemPressOpened = false;
+          return;
+        }
+        timelineDrag.mode = "";
+        timelineDrag.moved = false;
+        openItemMenu(event.clientX, event.clientY, hit.track, hit.clip);
+      });
       const { x, y } = canvasXY(event);
       if (y >= HEADER_H) {
         const index = trackIndexAt(y);
         const track = project.tracks[index];
-        if (track && x < 28) {
+        if (track && x < 36) {
           pushHistory();
           track.locked = !track.locked;
           markDirty();
@@ -2664,10 +2999,12 @@ export function startApp(): void {
       renderAll();
     });
     timeline.addEventListener("pointermove", (event) => {
+      trackItemPressMove(event);
+      if (itemPressOpened) return;
       if (!timelineDrag.mode) {
         const { x, y } = canvasXY(event);
         const track = y >= HEADER_H ? project.tracks[trackIndexAt(y)] : undefined;
-        if (track && x < 28) {
+        if (track && x < 36) {
           timeline.style.cursor = "pointer";
           showTimelineTip(track.locked ? "Unlock track" : "Lock track", event.clientY);
         } else {
@@ -2727,11 +3064,20 @@ export function startApp(): void {
       renderTimeline();
       renderStage();
     });
-    const end = () => {
+    const end = (event: PointerEvent) => {
       playheadEdgeDir = 0;
       snapLine = null;
       if (timelineDrag.moved && timelineDrag.mode !== "scrub") markDirty();
-      if (!timelineDrag.moved && timelineDrag.seamClip) {
+      const openedByPress = itemPressOpened;
+      if (event.type === "pointerup") {
+        finishItemTap(event, () => {
+          const hit = timelineHit(event);
+          if (hit.clip && hit.track) openItemMenu(event.clientX, event.clientY, hit.track, hit.clip);
+        });
+      } else {
+        cancelItemPress();
+      }
+      if (!openedByPress && !timelineDrag.moved && timelineDrag.seamClip && $("itemContextMenu").classList.contains("hidden")) {
         openTransitionPopover(timelineDrag.seamClip, timelineDrag.seamX, timelineDrag.seamY);
       }
       timelineDrag.mode = "";
@@ -2769,6 +3115,7 @@ export function startApp(): void {
       if (!item) return;
       addSoundtrackClip(item, at);
     });
+    $("timelineScroll").addEventListener("scroll", () => closeItemMenu());
     $("timelineScroll").addEventListener(
       "wheel",
       (event) => {
@@ -3861,6 +4208,108 @@ export function startApp(): void {
     renderAll();
   }
 
+  function bindItemMenu(): void {
+    document.addEventListener(
+      "pointerdown",
+      (event) => {
+        if ($("itemContextMenu").classList.contains("hidden")) return;
+        const target = event.target;
+        if (target instanceof Node && $("itemContextMenu").contains(target)) return;
+        closeItemMenu();
+      },
+      true,
+    );
+    $("replaceSoundCancel").addEventListener("click", () => {
+      replaceClipId = null;
+      $("replaceSoundModal").classList.add("hidden");
+    });
+    $("replaceSoundUpload").addEventListener("click", () => {
+      $("replaceSoundModal").classList.add("hidden");
+      input("replaceAudioInput").click();
+    });
+    input("replaceImageInput").addEventListener("change", async () => {
+      const file = input("replaceImageInput").files?.[0];
+      input("replaceImageInput").value = "";
+      const clipId = replaceClipId;
+      replaceClipId = null;
+      if (!file || !clipId) return;
+      const hit = clipById(clipId);
+      if (!hit || hit.track.locked) {
+        toast("This track is locked");
+        return;
+      }
+      const asset = hit.clip.assetId ? project.assets.find((item) => item.id === hit.clip.assetId) : null;
+      const kind = asset?.kind === "sticker" ? "sticker" : "photo";
+      const ok =
+        kind === "sticker"
+          ? /image\/(png|webp|gif|svg\+xml)/i.test(file.type) || /\.(png|webp|gif|svg)$/i.test(file.name)
+          : file.type.startsWith("image/");
+      if (!ok) {
+        toast(kind === "sticker" ? "Please choose a PNG, WebP, GIF, or SVG sticker" : "Please choose a picture");
+        return;
+      }
+      const src = await readFileAsDataUrl(file);
+      pushHistory();
+      replaceClipImage(project, hit.clip, src, file.name.replace(/\.[a-z0-9]+$/i, "") || hit.clip.name, kind);
+      markDirty();
+      preloadProject(project, () => renderAll());
+      renderAll();
+    });
+    input("replaceAudioInput").addEventListener("change", async () => {
+      const file = input("replaceAudioInput").files?.[0];
+      input("replaceAudioInput").value = "";
+      const clipId = replaceClipId;
+      replaceClipId = null;
+      if (!file || !clipId) return;
+      const hit = clipById(clipId);
+      if (!hit || hit.track.locked) {
+        toast("This track is locked");
+        return;
+      }
+      try {
+        const src = await readFileAsDataUrl(file);
+        const buffer = await decodeAudio(audioCtx, src);
+        setAudioBuffer(src, buffer);
+        if (hit.track.kind === "sfx") {
+          const custom: CustomSfx = {
+            id: uid("sfx"),
+            name: file.name.replace(/\.[a-z0-9]+$/i, "") || "My sound",
+            src,
+            duration: buffer.duration,
+            category: MY_SOUNDS,
+          };
+          deviceSounds.push(custom);
+          project.customSfx.push({ ...custom });
+          void persistSoundLibrary();
+          await applyAudioReplace(clipId, {
+            name: custom.name,
+            src,
+            duration: buffer.duration,
+            sfxId: "custom",
+            customSfxId: custom.id,
+          });
+          return;
+        }
+        const item: SoundtrackItem = {
+          id: uid("snd"),
+          name: file.name.replace(/\.[a-z0-9]+$/i, "") || "Recording",
+          src,
+          duration: buffer.duration,
+          kind: "music",
+        };
+        project.soundtrack.push(item);
+        await applyAudioReplace(clipId, {
+          name: item.name,
+          src,
+          duration: buffer.duration,
+          soundtrackId: item.id,
+        });
+      } catch {
+        toast("Could not read that sound");
+      }
+    });
+  }
+
   function bindChrome(): void {
     document.querySelectorAll<HTMLButtonElement>(".tab").forEach((tab) => {
       tab.addEventListener("click", () => {
@@ -3914,6 +4363,14 @@ export function startApp(): void {
     $("btnPrevKey").addEventListener("click", () => jumpKeyframe(-1));
     $("btnNextKey").addEventListener("click", () => jumpKeyframe(1));
     $("btnSplitClip").addEventListener("click", splitSelected);
+    $("btnToggleLock").addEventListener("click", () => {
+      const track = selectedLockTrack();
+      if (!track) return;
+      pushHistory();
+      track.locked = !track.locked;
+      markDirty();
+      renderAll();
+    });
     $("btnUndo").addEventListener("click", undo);
     $("btnRedo").addEventListener("click", redo);
     $("btnHome").addEventListener("click", () => {
@@ -4129,6 +4586,7 @@ export function startApp(): void {
         renderShortcuts();
         return;
       }
+      if (event.key === "Escape") closeItemMenu();
       if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
       if (view !== "editor") return;
       if (!$("drawStudio").classList.contains("hidden")) {
@@ -4234,6 +4692,8 @@ export function startApp(): void {
     bindInspector();
     bindStage();
     bindTimeline();
+    bindItemMenu();
+
     bindDraw();
     bindSoundtrack();
     bindChrome();

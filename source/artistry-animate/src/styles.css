@@ -1438,6 +1438,55 @@ html[data-theme="dark"] .mouth-thumb { background: #1d2c3b; }
 .timeline-toolbar button.split-clip-btn.timeline-icon-btn {
   min-width: 44px;
 }
+.timeline-toolbar button.timeline-icon-btn svg.hidden,
+.timeline-toolbar button .hidden {
+  display: none;
+}
+.item-context-menu {
+  position: fixed;
+  z-index: 50;
+  min-width: 220px;
+  max-width: min(280px, calc(100vw - 16px));
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 12px 28px var(--shadow);
+  padding: 6px;
+  display: grid;
+  gap: 4px;
+}
+.item-context-menu.hidden { display: none; }
+.item-context-menu button {
+  min-height: 48px;
+  width: 100%;
+  text-align: left;
+  padding: 8px 12px;
+  font-size: 16px;
+}
+.item-context-menu button:disabled {
+  opacity: 0.55;
+}
+.item-context-menu .lock-note {
+  margin: 0;
+  padding: 8px 10px 4px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.replace-sound-card {
+  width: min(420px, calc(100vw - 24px));
+}
+.replace-sound-list {
+  display: grid;
+  gap: 6px;
+  max-height: min(46vh, 360px);
+  overflow: auto;
+  margin: 8px 0;
+}
+.replace-sound-list button {
+  min-height: 44px;
+  text-align: left;
+}
 .timeline-tip {
   position: fixed;
   z-index: 30;

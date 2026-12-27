@@ -318,6 +318,16 @@
               <path d="M12 3.4v17.2" />
             </svg>
           </button>
+          <button type="button" id="btnToggleLock" class="timeline-icon-btn" data-testid="toggle-lock" title="Lock track" aria-label="Lock track" disabled>
+            <svg id="lockIconOpen" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="M8 11V8.2a4 4 0 0 1 7.6-1.7" />
+              <rect x="5" y="11" width="14" height="9" rx="2" />
+            </svg>
+            <svg id="lockIconClosed" class="hidden" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="M8 11V8a4 4 0 0 1 8 0v3" />
+              <rect x="5" y="11" width="14" height="9" rx="2" />
+            </svg>
+          </button>
           <label>Zoom <input id="timelineZoom" type="range" min="40" max="160" value="80" /></label>
         </div>
         <div class="timeline-scroll" id="timelineScroll">
@@ -677,6 +687,21 @@
           <button type="button" id="conflictOpenNewer" class="primary" data-testid="conflict-open-newer">Open the newer one</button>
           <button type="button" id="conflictKeepCopy" data-testid="conflict-keep-copy">Keep mine as a copy</button>
           <button type="button" id="conflictCancel">Not now</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="itemContextMenu" class="item-context-menu hidden" role="menu" data-testid="item-context-menu"></div>
+    <input id="replaceImageInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml" hidden />
+    <input id="replaceAudioInput" type="file" accept="audio/*" hidden />
+    <div id="replaceSoundModal" class="modal hidden" data-testid="replace-sound-modal">
+      <div class="modal-card replace-sound-card">
+        <h1>Replace sound</h1>
+        <p class="hint">The new sound keeps this clip’s start time.</p>
+        <div id="replaceSoundList" class="replace-sound-list" data-testid="replace-sound-list"></div>
+        <div class="modal-actions">
+          <button type="button" id="replaceSoundUpload" data-testid="replace-sound-upload">Upload a file</button>
+          <button type="button" id="replaceSoundCancel">Cancel</button>
         </div>
       </div>
     </div>
