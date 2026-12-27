@@ -944,15 +944,70 @@ export function startApp(): void {
     ctx.save();
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
-    ctx.lineWidth = 1.7;
+    ctx.lineWidth = 1.6;
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    if (locked) {
+      ctx.beginPath();
+      ctx.roundRect(x + 1, y + 7, 12, 9, 1.6);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(x + 4, y + 7);
+      ctx.lineTo(x + 4, y + 4.2);
+      ctx.arc(x + 7, y + 4.2, 3, Math.PI, 0);
+      ctx.lineTo(x + 10, y + 7);
+      ctx.stroke();
+      ctx.fillStyle = document.documentElement.dataset.theme === "dark" ? "#0b1a2e" : "#ffffff";
+      ctx.beginPath();
+      ctx.arc(x + 7, y + 11.2, 1.15, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.beginPath();
+      ctx.roundRect(x + 1, y + 7, 12, 9, 1.6);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(x + 4, y + 7);
+      ctx.lineTo(x + 4, y + 3.4);
+      ctx.arc(x + 7.4, y + 3.4, 3.2, Math.PI, Math.PI * 0.08);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function paintLockedTrack(ctx: CanvasRenderingContext2D, y: number, width: number): void {
+    const dark = document.documentElement.dataset.theme === "dark";
+    ctx.save();
+    ctx.fillStyle = dark ? "rgba(4, 10, 20, 0.34)" : "rgba(23, 50, 77, 0.10)";
+    ctx.fillRect(0, y, width, ROW_H);
     ctx.beginPath();
-    ctx.roundRect(x, y + 6, 12, 9, 2);
-    ctx.stroke();
+    ctx.rect(0, y, width, ROW_H);
+    ctx.clip();
+    ctx.strokeStyle = dark ? "rgba(232, 212, 139, 0.18)" : "rgba(23, 50, 77, 0.16)";
+    ctx.lineWidth = 1;
     ctx.beginPath();
-    if (locked) ctx.arc(x + 6, y + 6, 4, Math.PI, 0);
-    else ctx.arc(x + 8.2, y + 6, 4, Math.PI * 1.05, Math.PI * 0.1, true);
+    for (let x = -ROW_H; x < width + ROW_H; x += 9) {
+      ctx.moveTo(x, y + ROW_H);
+      ctx.lineTo(x + ROW_H, y);
+    }
     ctx.stroke();
     ctx.restore();
+  }
+
+  function hideTimelineTip(): void {
+    $("timelineTip").classList.add("hidden");
+    timeline.removeAttribute("title");
+  }
+
+  function showTimelineTip(text: string, clientY: number): void {
+    const tip = $("timelineTip");
+    tip.textContent = text;
+    tip.classList.remove("hidden");
+    const rect = timeline.getBoundingClientRect();
+    const left = Math.min(window.innerWidth - 120, rect.left + LABEL_W + 10);
+    const top = Math.max(8, clientY - 14);
+    tip.style.left = `${Math.round(left)}px`;
+    tip.style.top = `${Math.round(top)}px`;
+    timeline.title = text;
   }
 
   function clipColor(track: Track, selected: boolean): string {
@@ -1006,9 +1061,11 @@ export function startApp(): void {
       ctx.fillStyle = index % 2 ? colors.alt : colors.bg;
       ctx.fillRect(0, y, width, ROW_H);
       ctx.fillStyle = colors.label;
-      drawPadlock(ctx, 8, y + 12, Boolean(track.locked), colors.label);
+      ctx.globalAlpha = track.locked ? 0.72 : 1;
+      drawPadlock(ctx, 7, y + 11, Boolean(track.locked), colors.label);
       ctx.font = '12px "Plus Jakarta Sans", "Segoe UI", sans-serif';
       ctx.fillText(track.name, 28, y + 24, LABEL_W - 54);
+      ctx.globalAlpha = 1;
       if (track.kind !== "camera") {
         ctx.fillStyle = colors.ink;
         ctx.fillText(canAddTrack(project, track.kind) || tracksOfKind(project, track.kind).length > 1 ? "▾" : "+", LABEL_W - 22, y + 25);
@@ -1050,6 +1107,15 @@ export function startApp(): void {
           ctx.fillRect(x, y + 8, 6, ROW_H - 16);
           ctx.fillRect(x + w - 6, y + 8, 6, ROW_H - 16);
         }
+      }
+      if (track.locked) {
+        paintLockedTrack(ctx, y, width);
+        ctx.fillStyle = colors.label;
+        ctx.globalAlpha = 0.9;
+        drawPadlock(ctx, 7, y + 11, true, colors.label);
+        ctx.font = '12px "Plus Jakarta Sans", "Segoe UI", sans-serif';
+        ctx.fillText(track.name, 28, y + 24, LABEL_W - 54);
+        ctx.globalAlpha = 1;
       }
       for (const seam of adjacentSeams(track)) {
         const sx = LABEL_W + seam.time * pxPerSec;
@@ -1780,6 +1846,7 @@ export function startApp(): void {
   function bindTimeline(): void {
     timeline.style.touchAction = "none";
     timeline.addEventListener("pointerdown", (event) => {
+      hideTimelineTip();
       $("transitionPopover").classList.add("hidden");
       $("trackMenu").classList.add("hidden");
       timeline.setPointerCapture(event.pointerId);
@@ -1855,7 +1922,18 @@ export function startApp(): void {
       renderAll();
     });
     timeline.addEventListener("pointermove", (event) => {
-      if (!timelineDrag.mode) return;
+      if (!timelineDrag.mode) {
+        const { x, y } = canvasXY(event);
+        const track = y >= HEADER_H ? project.tracks[trackIndexAt(y)] : undefined;
+        if (track && x < 28) {
+          timeline.style.cursor = "pointer";
+          showTimelineTip(track.locked ? "Unlock track" : "Lock track", event.clientY);
+        } else {
+          timeline.style.cursor = "";
+          hideTimelineTip();
+        }
+        return;
+      }
       if (timelineDrag.mode === "scrub") {
         startEdgeScroll(event.clientX);
         const { x } = canvasXY(event);
@@ -1922,6 +2000,10 @@ export function startApp(): void {
     };
     timeline.addEventListener("pointerup", end);
     timeline.addEventListener("pointercancel", end);
+    timeline.addEventListener("pointerleave", () => {
+      timeline.style.cursor = "";
+      hideTimelineTip();
+    });
     timeline.addEventListener("dragover", (event) => event.preventDefault());
     timeline.addEventListener("drop", (event) => {
       event.preventDefault();

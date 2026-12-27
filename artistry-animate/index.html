@@ -21,8 +21,8 @@
         document.documentElement.dataset.theme = "dark";
       }
     </script>
-    <script type="module" crossorigin src="./assets/index-CYHe67KI.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-B_7MmXeW.css">
+    <script type="module" crossorigin src="./assets/index-E4Pilw04.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-Bj3UfpWS.css">
   </head>
   <body>
     <div id="homeScreen" class="home-screen" data-testid="home-screen">
@@ -294,14 +294,28 @@
           <button type="button" id="btnPrevKey" data-testid="prev-keyframe">◀ KF</button>
           <button type="button" id="btnNextKey" data-testid="next-keyframe">KF ▶</button>
           <button type="button" id="btnEraseKeyframe" data-testid="erase-keyframe">Erase Keyframe</button>
-          <button type="button" id="btnEraseClip" class="danger" data-testid="erase-clip">Erase Clip</button>
-          <button type="button" id="btnSplitClip" class="split-clip-btn" data-testid="split-clip">Split</button>
+          <button type="button" id="btnEraseClip" class="danger timeline-icon-btn" data-testid="erase-clip" title="Delete clip" aria-label="Delete clip">
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="M5 7h14" />
+              <path d="M9.5 7V5.2h5V7" />
+              <path d="M7.2 7.2 8.1 19h7.8l.9-11.8" />
+              <path d="M10.2 10.4v5.6M13.8 10.4v5.6" />
+            </svg>
+          </button>
+          <button type="button" id="btnSplitClip" class="split-clip-btn timeline-icon-btn" data-testid="split-clip" title="Split" aria-label="Split">
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="M6.4 5.2H3.4v13.6h3" />
+              <path d="M17.6 5.2h3v13.6h-3" />
+              <path d="M12 3.4v17.2" />
+            </svg>
+          </button>
           <button type="button" id="btnSliceClip" data-testid="slice-clip">Slice</button>
           <label>Zoom <input id="timelineZoom" type="range" min="40" max="160" value="80" /></label>
         </div>
         <div class="timeline-scroll" id="timelineScroll">
           <canvas id="timelineCanvas" data-testid="timeline"></canvas>
         </div>
+        <div id="timelineTip" class="timeline-tip hidden" role="tooltip"></div>
       </section>
     </div>
 
