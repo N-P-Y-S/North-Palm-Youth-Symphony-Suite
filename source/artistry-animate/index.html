@@ -6,7 +6,7 @@
       name="viewport"
       content="width=device-width, initial-scale=1, viewport-fit=cover"
     />
-    <meta name="theme-color" content="#f7f4ec" />
+    <meta name="theme-color" content="#081525" />
     <meta
       name="description"
       content="Artistry Animate — a friendly storytime animation studio for stick-figure videos."
@@ -16,9 +16,9 @@
     <script>
       try {
         var storedTheme = localStorage.getItem("artistry_animate_theme");
-        document.documentElement.dataset.theme = storedTheme === "dark" ? "dark" : "light";
+        document.documentElement.dataset.theme = storedTheme === "light" ? "light" : "dark";
       } catch (e) {
-        document.documentElement.dataset.theme = "light";
+        document.documentElement.dataset.theme = "dark";
       }
     </script>
   </head>
@@ -258,8 +258,7 @@
                   <input id="runBounce" type="checkbox" data-testid="run-bounce" />
                   Bounce
                 </label>
-                <button type="button" id="runUseStick" class="wide" data-testid="run-use-stick">Use stick-figure run</button>
-                <p class="hint run-hint">Move the playhead to the end of this piece, then drag and resize him. He glides there while the poses flip.</p>
+                <p class="hint run-hint">Tap + to copy this drawing, then redraw the arms and legs. Move the playhead to the end of this piece, then drag and resize him. He glides there while the poses flip.</p>
               </div>
             </div>
             <div id="keyframePanel">
@@ -305,6 +304,7 @@
           <h1>Drawing Studio</h1>
           <p id="runPoseBanner" class="run-pose-banner hidden" data-testid="run-pose-banner">Drawing a run pose</p>
           <div class="studio-head-actions">
+            <button type="button" id="newImage" data-testid="new-image">New Image</button>
             <div class="menu-wrap">
               <button type="button" id="btnStudioExport" data-testid="studio-export-btn">Export Image</button>
               <div id="studioExportMenu" class="file-menu hidden" data-testid="studio-export-menu">
@@ -364,9 +364,6 @@
               <button type="button" data-size="44">Extra thick</button>
             </div>
             <label class="check"><input id="pressureToggle" type="checkbox" checked data-testid="pressure-toggle" /> Pressure (stylus)</label>
-            <div class="draw-tools">
-              <button type="button" id="eraseAll" data-testid="erase-all">Erase All</button>
-            </div>
             <label class="check"><input id="onionToggle" type="checkbox" /> Onion skin</label>
             <label class="check"><input id="drawWiggle" type="checkbox" /> Wiggle Lines</label>
             <label class="wiggle-strength">Wiggle strength
@@ -446,10 +443,17 @@
     <div id="settingsModal" class="modal hidden" data-testid="settings-modal">
       <div class="modal-card settings-card" id="settingsCard">
         <h1>Settings</h1>
-        <label class="choice">
-          <input id="themeToggle" type="checkbox" data-testid="theme-toggle" />
-          Dark mode
-        </label>
+        <fieldset class="theme-choice" data-testid="theme-choice">
+          <legend>Appearance</legend>
+          <label class="choice">
+            <input type="radio" name="themeChoice" value="light" data-testid="theme-light" />
+            Light
+          </label>
+          <label class="choice">
+            <input type="radio" name="themeChoice" value="dark" data-testid="theme-dark" />
+            Dark
+          </label>
+        </fieldset>
         <h2>Keyboard Shortcuts</h2>
         <p class="hint">Click a shortcut, then press the new key. Rotate and timeline-scroll modifiers can be Shift, Ctrl, or Alt.</p>
         <div id="shortcutList" class="shortcut-list" data-testid="shortcut-list"></div>

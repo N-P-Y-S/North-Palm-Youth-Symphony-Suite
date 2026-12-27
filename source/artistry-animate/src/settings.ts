@@ -31,9 +31,11 @@ const SPLIT_KEY = "artistry_animate_split";
 
 export function loadTheme(): ThemeName {
   try {
-    return localStorage.getItem(THEME_KEY) === "dark" ? "dark" : "light";
+    const stored = localStorage.getItem(THEME_KEY);
+    if (stored === "light" || stored === "dark") return stored;
+    return "dark";
   } catch {
-    return "light";
+    return "dark";
   }
 }
 

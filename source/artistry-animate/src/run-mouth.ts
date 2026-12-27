@@ -132,28 +132,13 @@ export function mouthlessRunPose(
   const baseH = body.naturalHeight || pose.naturalHeight;
   const key = `${pose.src}|${body.src}|${region.x},${region.y},${region.w},${region.h}|${baseW}x${baseH}`;
   const cached = poseCache.get(key);
-  if (cached) {
-    const bodyCanvas = makeCanvas(baseW, baseH);
-    const bodyCtx = bodyCanvas.getContext("2d");
-    const poseCanvas = makeCanvas(baseW, baseH);
-    const poseCtx = poseCanvas.getContext("2d");
-    if (bodyCtx && poseCtx) {
-      bodyCtx.drawImage(body, 0, 0, baseW, baseH);
-      drawFittedPose(poseCtx, pose, pose.naturalWidth, pose.naturalHeight, baseW, baseH);
-      return { canvas: cached, region: shiftMouthRegion(region, headAnchor(bodyCanvas), headAnchor(poseCanvas)) };
-    }
-    return { canvas: cached, region: { ...region } };
-  }
+  if (cached) return { canvas: cached, region: { ...region } };
 
-  const bodyCanvas = makeCanvas(baseW, baseH);
   const poseCanvas = makeCanvas(baseW, baseH);
-  const bodyCtx = bodyCanvas.getContext("2d");
   const poseCtx = poseCanvas.getContext("2d");
-  if (!bodyCtx || !poseCtx) return { canvas: poseCanvas, region: { ...region } };
-  bodyCtx.drawImage(body, 0, 0, baseW, baseH);
+  if (!poseCtx) return { canvas: poseCanvas, region: { ...region } };
   drawFittedPose(poseCtx, pose, pose.naturalWidth || baseW, pose.naturalHeight || baseH, baseW, baseH);
-  const shifted = shiftMouthRegion(region, headAnchor(bodyCanvas), headAnchor(poseCanvas));
-  coverMouthRegion(poseCtx, shifted);
+  poseCtx.clearRect(region.x, region.y, region.w, region.h);
   poseCache.set(key, poseCanvas);
-  return { canvas: poseCanvas, region: shifted };
+  return { canvas: poseCanvas, region: { ...region } };
 }

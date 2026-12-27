@@ -494,7 +494,10 @@ export class DrawingPad {
     if (onion) {
       this.previewCtx.save();
       this.previewCtx.globalAlpha = 0.22;
-      this.previewCtx.drawImage(onion, 0, 0, this.preview.width, this.preview.height);
+      const scale = Math.min(this.preview.width / onion.width, this.preview.height / onion.height);
+      const w = onion.width * scale;
+      const h = onion.height * scale;
+      this.previewCtx.drawImage(onion, (this.preview.width - w) / 2, (this.preview.height - h) / 2, w, h);
       this.previewCtx.restore();
     }
     this.previewCtx.drawImage(this.art, 0, 0);

@@ -78,7 +78,8 @@ import {
 } from "./settings";
 import { analyzeVisemeAt, mouthIndexFor, resetLipSyncState } from "./lipsync";
 import { attachScrollSlider, syncAllScrollSliders } from "./scroll-slider";
-import { createStickRunPoseSrc, makeWiggleFrames } from "./stick";
+import { makeWiggleFrames } from "./stick";
+import { trimClipEnd, trimClipStart } from "./clip-trim";
 import { clampWiggleStrength, DEFAULT_WIGGLE_STRENGTH } from "./wiggle";
 import type {
   Aspect,
@@ -109,7 +110,6 @@ import {
   PLAYHEAD_GRAB,
   ROW_H,
   RUN_POSE_MAX,
-  RUN_POSE_MIN,
   SNAP_PX,
 } from "./types";
 
@@ -150,6 +150,8 @@ export function startApp(): void {
   let selectedClipId: string | null = null;
   let selectedTrackId: string | null = null;
   let pxPerSec = 80;
+  let timelineCssWidth = 900;
+  let timelineCssHeight = 200;
   let saveTimer = 0;
   let cameraMode = false;
   let currentInterp: Interp = "smooth";
@@ -193,6 +195,9 @@ export function startApp(): void {
     origKeyT: 0,
     moved: false,
     historyPushed: false,
+    seamClip: null as Clip | null,
+    seamX: 0,
+    seamY: 0,
   };
 
   const pointers = new Map<number, { x: number; y: number }>();
@@ -339,13 +344,17 @@ export function startApp(): void {
     upsertTransformKeyframe(clip, time, next, currentInterp);
   }
 
-  function stickRunPoses(kind: "ics" | "cycle" = "ics") {
-    return createStickRunPoseSrc(kind).map((src) => ({ id: uid("run"), src }));
+  function characterDrawingSrc(clip: Clip): string | null {
+    const asset = project.assets.find((item) => item.id === clip.assetId);
+    return asset?.src ?? null;
   }
 
   function ensureRun(clip: Clip) {
     if (!clip.run) clip.run = defaultRunCycle();
-    if (clip.run.poses.length < RUN_POSE_MIN) clip.run.poses = stickRunPoses();
+    if (clip.run.poses.length === 0) {
+      const src = characterDrawingSrc(clip);
+      if (src) clip.run.poses = [{ id: uid("run"), src }];
+    }
     if (!clip.run.endTransform) clip.run.endTransform = { ...itemTransform(clip, clip.start) };
     return clip.run;
   }
@@ -375,7 +384,7 @@ export function startApp(): void {
       img.alt = `Run pose ${index + 1}`;
       thumb.append(img);
       thumb.addEventListener("click", () => openRunPoseStudio(hit.clip.id, index));
-      if (run.poses.length > RUN_POSE_MIN) {
+      if (run.poses.length > 1) {
         const del = document.createElement("span");
         del.className = "run-pose-delete";
         del.textContent = "×";
@@ -402,7 +411,13 @@ export function startApp(): void {
         toast("A run can use up to 6 poses");
         return;
       }
-      openRunPoseStudio(hit.clip.id, -1);
+      const src = run.poses[run.poses.length - 1]?.src ?? characterDrawingSrc(hit.clip);
+      if (!src) return;
+      pushHistory();
+      run.poses.push({ id: uid("run"), src });
+      markDirty();
+      renderAll();
+      openRunPoseStudio(hit.clip.id, run.poses.length - 1);
     });
     $("runPoseStrip").append(add);
     $("runCard").querySelectorAll("[data-run-speed]").forEach((el) => {
@@ -419,14 +434,13 @@ export function startApp(): void {
     const run = ensureRun(hit.clip);
     runPoseEdit = { clipId, poseIndex };
     const onionSrc =
-      poseIndex >= 0
-        ? run.poses[Math.max(0, poseIndex - 1)]?.src ?? asset.src
-        : run.poses[run.poses.length - 1]?.src ?? asset.src;
-    const loadSrc = poseIndex >= 0 ? run.poses[poseIndex]?.src ?? onionSrc : onionSrc;
+      poseIndex > 0
+        ? run.poses[poseIndex - 1]?.src ?? asset.src
+        : asset.src;
+    const loadSrc = run.poses[poseIndex]?.src ?? onionSrc;
     $("drawStudio").classList.remove("hidden");
     $("runPoseBanner").classList.remove("hidden");
-    $("runPoseBanner").textContent =
-      poseIndex >= 0 ? `Redraw run pose ${poseIndex + 1}` : `Draw run pose ${run.poses.length + 1} of up to ${RUN_POSE_MAX}`;
+    $("runPoseBanner").textContent = `Redraw run pose ${poseIndex + 1}. The previous pose is the faint onion skin.`;
     $("saveRunPose").classList.remove("hidden");
     void pad.loadFromSrc(loadSrc, asset.mouthRig ? { region: asset.mouthRig.region, shapes: asset.mouthRig.shapes } : null).then(() => {
       pad.lastSavedSrc = pad.toDataUrl();
@@ -821,7 +835,11 @@ export function startApp(): void {
   }
 
   function placeAssetAt(asset: Asset, x?: number, y?: number): void {
-    const kind = asset.kind === "pose" || asset.kind === "mouth" ? "character" : "prop";
+    const selected = selectedTrackId ? project.tracks.find((track) => track.id === selectedTrackId) : null;
+    const kind =
+      asset.kind === "pose" || asset.kind === "mouth" || (asset.kind === "photo" && selected?.kind === "character")
+        ? "character"
+        : "prop";
     const track = targetTrack(kind);
     if (track.locked) {
       toast("Unlock the track to add clips");
@@ -948,7 +966,7 @@ export function startApp(): void {
   function timelineColors(): { bg: string; alt: string; header: string; label: string; ink: string } {
     const dark = document.documentElement.dataset.theme === "dark";
     return dark
-      ? { bg: "#15202b", alt: "#1b2836", header: "#0c1724", label: "#d5e4f2", ink: "#e8eef5" }
+      ? { bg: "#0b1a2e", alt: "#0e1c30", header: "#081525", label: "#f4efe4", ink: "#f4efe4" }
       : { bg: "#ffffff", alt: "#eef3f8", header: "#17324d", label: "#334155", ink: "#1b2430" };
   }
 
@@ -956,17 +974,23 @@ export function startApp(): void {
     const tracks = project.tracks;
     const width = Math.max(900, LABEL_W + duration() * pxPerSec + 80);
     const height = HEADER_H + tracks.length * ROW_H + 8;
-    timeline.width = width;
-    timeline.height = height;
+    const dpr = Math.max(1, window.devicePixelRatio || 1);
+    timelineCssWidth = width;
+    timelineCssHeight = height;
+    timeline.width = Math.max(1, Math.round(width * dpr));
+    timeline.height = Math.max(1, Math.round(height * dpr));
+    timeline.style.width = `${width}px`;
+    timeline.style.height = `${height}px`;
     const ctx = timeline.getContext("2d");
     if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const colors = timelineColors();
     ctx.fillStyle = colors.bg;
     ctx.fillRect(0, 0, width, height);
     ctx.fillStyle = colors.header;
     ctx.fillRect(0, 0, width, HEADER_H);
     ctx.fillStyle = "#fff";
-    ctx.font = "12px Segoe UI, sans-serif";
+    ctx.font = '12px "Plus Jakarta Sans", "Segoe UI", sans-serif';
     for (let t = 0; t <= duration() + 0.01; t += 1) {
       const x = LABEL_W + t * pxPerSec;
       ctx.fillText(`${t}s`, x + 4, 18);
@@ -982,7 +1006,7 @@ export function startApp(): void {
       ctx.fillRect(0, y, width, ROW_H);
       ctx.fillStyle = colors.label;
       drawPadlock(ctx, 8, y + 12, Boolean(track.locked), colors.label);
-      ctx.font = "12px Segoe UI, sans-serif";
+      ctx.font = '12px "Plus Jakarta Sans", "Segoe UI", sans-serif';
       ctx.fillText(track.name, 28, y + 24, LABEL_W - 54);
       if (track.kind !== "camera") {
         ctx.fillStyle = colors.ink;
@@ -1033,7 +1057,7 @@ export function startApp(): void {
         ctx.arc(sx, y + ROW_H / 2, 8, 0, Math.PI * 2);
         ctx.fill();
         ctx.fillStyle = "#17324d";
-        ctx.font = "10px Segoe UI, sans-serif";
+        ctx.font = '10px "Plus Jakarta Sans", "Segoe UI", sans-serif';
         ctx.fillText("↔", sx - 6, y + ROW_H / 2 + 3);
       }
     });
@@ -1194,8 +1218,8 @@ export function startApp(): void {
   function canvasXY(event: PointerEvent | WheelEvent | MouseEvent): { x: number; y: number } {
     const rect = timeline.getBoundingClientRect();
     return {
-      x: ((event.clientX - rect.left) / rect.width) * timeline.width,
-      y: ((event.clientY - rect.top) / rect.height) * timeline.height,
+      x: ((event.clientX - rect.left) / rect.width) * timelineCssWidth,
+      y: ((event.clientY - rect.top) / rect.height) * timelineCssHeight,
     };
   }
 
@@ -1208,16 +1232,20 @@ export function startApp(): void {
     for (const clip of [...track.clips].reverse()) {
       const cx = LABEL_W + clip.start * pxPerSec;
       const cw = Math.max(16, clip.duration * pxPerSec);
+      if (x < cx || x > cx + cw) continue;
+      const edge = x - cx < HANDLE_W ? "start" : cx + cw - x < HANDLE_W ? "end" : "";
+      if (edge) return { clip, track, edge, keyT: null };
+    }
+    for (const clip of [...track.clips].reverse()) {
+      const cx = LABEL_W + clip.start * pxPerSec;
+      const cw = Math.max(16, clip.duration * pxPerSec);
       for (const key of clipKeys(track, clip)) {
         const kx = cx + key.t * pxPerSec;
         if (Math.abs(x - kx) <= 8 && y >= HEADER_H + index * ROW_H && y <= HEADER_H + (index + 1) * ROW_H) {
           return { clip, track, edge: "", keyT: key.t };
         }
       }
-      if (x >= cx && x <= cx + cw) {
-        const edge = x - cx < HANDLE_W ? "start" : cx + cw - x < HANDLE_W ? "end" : "";
-        return { clip, track, edge, keyT: null };
-      }
+      if (x >= cx && x <= cx + cw) return { clip, track, edge: "", keyT: null };
     }
     return { clip: null, track, edge: "", keyT: null };
   }
@@ -1417,7 +1445,6 @@ export function startApp(): void {
       run.enabled = !run.enabled;
       if (run.enabled) {
         run.endTransform = run.endTransform ?? { ...itemTransform(hit.clip, hit.clip.start) };
-        if (run.poses.length < RUN_POSE_MIN) run.poses = stickRunPoses();
       }
       markDirty();
       renderAll();
@@ -1438,17 +1465,6 @@ export function startApp(): void {
       pushHistory();
       hit.clip.run.bounce = input("runBounce").checked;
       markDirty();
-      renderAll();
-    });
-    $("runUseStick").addEventListener("click", () => {
-      const hit = currentSelection();
-      if (!hit || hit.track.kind !== "character") return;
-      pushHistory();
-      const run = ensureRun(hit.clip);
-      run.poses = stickRunPoses("cycle");
-      run.enabled = true;
-      markDirty();
-      preloadProject(project, () => renderStage());
       renderAll();
     });
   }
@@ -1781,18 +1797,22 @@ export function startApp(): void {
           openTrackMenu(track, event.clientX, event.clientY);
           return;
         }
+        timelineDrag.seamClip = null;
         if (track) {
           for (const seam of adjacentSeams(track)) {
             const sx = LABEL_W + seam.time * pxPerSec;
             const sy = HEADER_H + index * ROW_H + ROW_H / 2;
-            if (Math.hypot(x - sx, y - sy) <= 12) {
-              openTransitionPopover(seam.left, event.clientX, event.clientY);
-              return;
+            if (Math.hypot(x - sx, y - sy) <= 10) {
+              timelineDrag.seamClip = seam.left;
+              timelineDrag.seamX = event.clientX;
+              timelineDrag.seamY = event.clientY;
             }
           }
         }
       }
-      if (y < HEADER_H || nearPlayhead(x) || x < LABEL_W) {
+      const hit = timelineHit(event);
+      const edgeHit = Boolean(hit.clip && hit.track && hit.edge);
+      if (!edgeHit && (y < HEADER_H || nearPlayhead(x) || x < LABEL_W)) {
         timelineDrag.mode = "scrub";
         timelineDrag.moved = false;
         time = clamp((x - LABEL_W) / pxPerSec, 0, duration());
@@ -1800,7 +1820,6 @@ export function startApp(): void {
         renderAll();
         return;
       }
-      const hit = timelineHit(event);
       if (hit.clip && hit.track) {
         selectedClipId = hit.clip.id;
         selectedTrackId = hit.track.id;
@@ -1858,18 +1877,17 @@ export function startApp(): void {
         hit.clip.start = Math.max(0, snapTime(timelineDrag.origStart + dx, hit.clip.id));
       }
       if (timelineDrag.mode === "start") {
-        const next = clamp(snapTime(timelineDrag.origStart + dx, hit.clip.id), 0, timelineDrag.origStart + timelineDrag.origDuration - 1 / 24);
-        const delta = next - timelineDrag.origStart;
-        hit.clip.duration = timelineDrag.origDuration - delta;
-        hit.clip.start = next;
-        if (hit.clip.audioSrc) hit.clip.audioOffset = Math.max(0, timelineDrag.origOffset + delta);
+        const next = snapTime(timelineDrag.origStart + dx, hit.clip.id);
+        trimClipStart(hit.clip, hit.track, next, timelineDrag.origStart, timelineDrag.origDuration, timelineDrag.origOffset);
+        if (hit.clip.run?.enabled) syncTouchingStarts(hit.track);
       }
       if (timelineDrag.mode === "end") {
         const maxDur = hit.clip.audioDuration
           ? Math.max(1 / 24, hit.clip.audioDuration - (hit.clip.audioOffset ?? 0))
           : 60;
         const end = snapTime(timelineDrag.origStart + timelineDrag.origDuration + dx, hit.clip.id);
-        hit.clip.duration = clamp(end - hit.clip.start, 1 / 24, maxDur);
+        trimClipEnd(hit.clip, hit.track, end, timelineDrag.origStart, timelineDrag.origDuration, maxDur);
+        if (hit.clip.run?.enabled) syncTouchingStarts(hit.track);
       }
       if (timelineDrag.mode === "key") {
         const nextLocal = clamp(snapTime(hit.clip.start + timelineDrag.origKeyT + dx, hit.clip.id) - hit.clip.start, 0, hit.clip.duration);
@@ -1892,9 +1910,13 @@ export function startApp(): void {
       playheadEdgeDir = 0;
       snapLine = null;
       if (timelineDrag.moved && timelineDrag.mode !== "scrub") markDirty();
+      if (!timelineDrag.moved && timelineDrag.seamClip) {
+        openTransitionPopover(timelineDrag.seamClip, timelineDrag.seamX, timelineDrag.seamY);
+      }
       timelineDrag.mode = "";
       timelineDrag.moved = false;
       timelineDrag.historyPushed = false;
+      timelineDrag.seamClip = null;
       renderTimeline();
     };
     timeline.addEventListener("pointerup", end);
@@ -1906,7 +1928,7 @@ export function startApp(): void {
       const item = project.soundtrack.find((entry) => entry.id === id);
       if (!item) return;
       const rect = timeline.getBoundingClientRect();
-      const x = ((event.clientX - rect.left) / rect.width) * timeline.width;
+      const x = ((event.clientX - rect.left) / rect.width) * timelineCssWidth;
       addSoundtrackClip(item, clamp((x - LABEL_W) / pxPerSec, 0, duration()));
     });
     $("timelineScroll").addEventListener(
@@ -2228,7 +2250,10 @@ export function startApp(): void {
     });
     $("drawUndo").addEventListener("click", () => pad.undo());
     $("drawRedo").addEventListener("click", () => pad.redo());
-    $("eraseAll").addEventListener("click", () => pad.clear());
+    $("newImage").addEventListener("click", () => {
+      if (!window.confirm("Start a new image? This erases the current drawing.")) return;
+      pad.clear();
+    });
     input("onionToggle").addEventListener("change", () => {
       pad.setOnion(pad.lastSavedSrc, input("onionToggle").checked);
     });
@@ -2505,7 +2530,9 @@ export function startApp(): void {
 
   function openSettings(): void {
     $("fileMenu").classList.add("hidden");
-    input("themeToggle").checked = theme === "dark";
+    document.querySelectorAll<HTMLInputElement>('input[name="themeChoice"]').forEach((el) => {
+      el.checked = el.value === theme;
+    });
     $("settingsModal").classList.remove("hidden");
     renderShortcuts();
     requestAnimationFrame(() => syncAllScrollSliders());
@@ -2855,12 +2882,15 @@ export function startApp(): void {
       $("newModal").classList.add("hidden");
     });
     $("closeSettings").addEventListener("click", () => $("settingsModal").classList.add("hidden"));
-    input("themeToggle").addEventListener("change", () => {
-      theme = input("themeToggle").checked ? "dark" : "light";
-      saveTheme(theme);
-      applyTheme(theme);
-      document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "dark" ? "#081525" : "#f7f4ec");
-      renderAll();
+    document.querySelectorAll<HTMLInputElement>('input[name="themeChoice"]').forEach((el) => {
+      el.addEventListener("change", () => {
+        if (!el.checked) return;
+        theme = el.value === "light" ? "light" : "dark";
+        saveTheme(theme);
+        applyTheme(theme);
+        document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "dark" ? "#081525" : "#f7f4ec");
+        renderAll();
+      });
     });
     $("resetShortcuts").addEventListener("click", () => {
       shortcuts = { ...DEFAULT_SHORTCUTS };
@@ -3036,10 +3066,22 @@ export function startApp(): void {
     window.addEventListener("keyup", (event) => {
       if (event.code === "Space") pad.setSpacePan(false);
     });
-    window.addEventListener("resize", () => {
+    const redrawForDisplay = () => {
       renderStage();
+      renderTimeline();
       if (!$("drawStudio").classList.contains("hidden")) pad.refreshView();
-    });
+    };
+    window.addEventListener("resize", redrawForDisplay);
+    window.visualViewport?.addEventListener("resize", redrawForDisplay);
+    const watchPixelRatio = () => {
+      const query = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+      query.addEventListener("change", () => {
+        redrawForDisplay();
+        watchPixelRatio();
+      }, { once: true });
+    };
+    watchPixelRatio();
+    void document.fonts?.ready.then(() => renderTimeline());
     const observer = new ResizeObserver(() => renderStage());
     observer.observe($("stageFrame"));
   }

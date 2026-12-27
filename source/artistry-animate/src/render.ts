@@ -308,7 +308,7 @@ function drawRunPose(
   if (asset.mouthRig?.shapes.length && base) {
     const prepared = mouthlessRunPose(poseImg, base, asset.mouthRig.region);
     ctx.drawImage(prepared.canvas, -baseW / 2, -baseH / 2);
-    overlayMouth(ctx, asset.mouthRig, base, time, project, prepared.region);
+    overlayMouth(ctx, asset.mouthRig, base, time, project, asset.mouthRig.region);
     return true;
   }
   drawFittedImage(ctx, poseImg, baseW, baseH);
