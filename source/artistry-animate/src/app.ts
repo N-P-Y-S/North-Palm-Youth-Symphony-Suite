@@ -861,6 +861,7 @@ export function startApp(): void {
     selectedClipId = clip.id;
     selectedTrackId = track.id;
     markDirty();
+    preloadProject(project, () => renderAll());
     renderAll();
   }
 
@@ -2335,6 +2336,7 @@ export function startApp(): void {
       pad.lastSavedSrc = src;
       pad.setOnion(src, input("onionToggle").checked);
       markDirty();
+      preloadProject(project, () => renderAll());
       renderLibrary();
     };
     $("saveRunPose").addEventListener("click", () => {

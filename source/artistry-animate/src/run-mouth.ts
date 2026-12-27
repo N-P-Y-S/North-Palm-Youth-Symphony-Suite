@@ -1,3 +1,4 @@
+import { coverMouthDrawing } from "./mouth-cover";
 import type { MouthRegion } from "./types";
 
 export interface Point {
@@ -135,10 +136,10 @@ export function mouthlessRunPose(
   if (cached) return { canvas: cached, region: { ...region } };
 
   const poseCanvas = makeCanvas(baseW, baseH);
-  const poseCtx = poseCanvas.getContext("2d");
+  const poseCtx = poseCanvas.getContext("2d", { willReadFrequently: true });
   if (!poseCtx) return { canvas: poseCanvas, region: { ...region } };
   drawFittedPose(poseCtx, pose, pose.naturalWidth || baseW, pose.naturalHeight || baseH, baseW, baseH);
-  poseCtx.clearRect(region.x, region.y, region.w, region.h);
+  coverMouthDrawing(poseCtx, region);
   poseCache.set(key, poseCanvas);
   return { canvas: poseCanvas, region: { ...region } };
 }

@@ -219,20 +219,41 @@ html[data-theme="dark"] .home-screen button:not(.primary):not(.home-gear) {
   background: rgba(212, 175, 55, 0.08);
   color: #e8d48b;
 }
-.home-gear {
-  width: 48px;
-  height: 48px;
-  min-width: 48px;
+.home-screen button.home-gear {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
   padding: 0;
   border-radius: 50%;
-  border: 1.5px solid rgba(46, 102, 173, 0.4);
-  background: radial-gradient(circle at 50% 35%, #ffffff, #f3eee3);
-  box-shadow: 0 8px 22px rgba(29, 75, 134, 0.16), 0 0 0 6px rgba(212, 175, 55, 0.08);
+  border: 1.5px solid rgba(46, 102, 173, 0.55);
+  background: transparent;
+  color: #1d4b86;
+  box-shadow: none;
+  display: inline-grid;
+  place-items: center;
 }
-html[data-theme="dark"] .home-gear {
-  border: 1.5px solid rgba(232, 212, 139, 0.55);
-  background: radial-gradient(circle at 50% 35%, #162c4a, #0e1d33);
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.4), 0 0 0 6px rgba(212, 175, 55, 0.05);
+.home-screen button.home-gear svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+}
+.home-screen button.home-gear:hover,
+.home-screen button.home-gear:focus-visible {
+  background: rgba(46, 102, 173, 0.08);
+}
+html[data-theme="dark"] .home-screen button.home-gear {
+  border: 1.5px solid rgba(232, 212, 139, 0.7);
+  background: transparent;
+  color: #e8d48b;
+  box-shadow: none;
+}
+html[data-theme="dark"] .home-screen button.home-gear:hover,
+html[data-theme="dark"] .home-screen button.home-gear:focus-visible {
+  background: rgba(212, 175, 55, 0.1);
 }
 .home-account-bar {
   position: sticky;

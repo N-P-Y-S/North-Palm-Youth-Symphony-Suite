@@ -1,6 +1,7 @@
 import { amplitudeAt } from "./audio";
 import { cameraAtClip, defaultCamera } from "./keyframes";
 import { mouthIndexFor as pickMouthIndex } from "./lipsync";
+import { preparedMouthBody, preparedMouthShape } from "./mouth-cover";
 import { drawMouthInRegion } from "./mouth-layout";
 import { clipPoseTransform, runIsActive, runPoseIndex } from "./run";
 import { mouthlessRunPose } from "./run-mouth";
@@ -260,9 +261,10 @@ function overlayMouth(
   const shape = rig.shapes[index] ?? rig.shapes[0];
   const mouth = shape ? getCachedImage(shape.src) : null;
   if (!mouth) return;
+  const prepared = preparedMouthShape(mouth, shape.src);
   drawMouthInRegion(
     ctx,
-    mouth,
+    prepared,
     {
       x: region.x - body.width / 2,
       y: region.y - body.height / 2,
@@ -286,7 +288,8 @@ function drawMouthRig(
     : rig.bodySrc;
   const body = getCachedImage(boiled);
   if (!body) return false;
-  ctx.drawImage(body, -body.width / 2, -body.height / 2);
+  const prepared = preparedMouthBody(body, boiled, rig.region, body.width, body.height);
+  ctx.drawImage(prepared, -prepared.width / 2, -prepared.height / 2);
   overlayMouth(ctx, rig, body, time, project);
   return true;
 }
