@@ -150,6 +150,7 @@ export interface Project {
   customSfx: CustomSfx[];
   customCategories?: string[];
   stickerCategories?: string[];
+  libraryFolders?: string[];
   talkSensitivity: number;
   voiceover: Voiceover | null;
   updatedAt: number;

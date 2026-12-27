@@ -2,6 +2,7 @@ import { uid } from "./ids";
 import { cloneTransform, defaultCamera, normalizeCamera } from "./keyframes";
 import { defaultTracks, makeClip } from "./project";
 import { librarySound, MY_SOUNDS, remapOldSfxId, soundFileUrl } from "./sound-library";
+import { normalizeLibraryFolders } from "./library-folders";
 import { MY_STICKERS } from "./sticker-library";
 import { normalizeTalksWith } from "./talks-with";
 import { normalizeRunCycle } from "./run";
@@ -173,6 +174,7 @@ function toV3(
     })),
     customCategories: project.customCategories ?? [],
     stickerCategories: project.stickerCategories ?? [],
+    libraryFolders: project.libraryFolders ?? [],
     talkSensitivity: project.talkSensitivity ?? DEFAULT_TALK_SENSITIVITY,
     voiceover: project.voiceover ?? null,
     updatedAt: project.updatedAt || Date.now(),
@@ -189,6 +191,7 @@ function toV3(
   }
   normalizeTalksWith(next);
   normalizeProjectSounds(next);
+  normalizeLibraryFolders(next);
   return next;
 }
 
@@ -208,6 +211,7 @@ export function migrateProject(raw: unknown): Project | null {
       })),
       customCategories: data.customCategories ?? [],
       stickerCategories: data.stickerCategories ?? [],
+      libraryFolders: data.libraryFolders ?? [],
       talkSensitivity: project.talkSensitivity ?? DEFAULT_TALK_SENSITIVITY,
       voiceover: project.voiceover ?? null,
       tracks: ensureTracks(project.tracks),

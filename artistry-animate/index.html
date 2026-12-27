@@ -21,8 +21,8 @@
         document.documentElement.dataset.theme = "dark";
       }
     </script>
-    <script type="module" crossorigin src="./assets/index-DX4DQzHE.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-5EDcHtDr.css">
+    <script type="module" crossorigin src="./assets/index-C0-ZTddi.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-DvRjwZx3.css">
   </head>
   <body>
     <div id="homeScreen" class="home-screen" data-testid="home-screen">
@@ -432,18 +432,75 @@
               <div id="mouthThumbs" class="mouth-thumbs" data-testid="mouth-thumbs"></div>
             </div>
             <button type="button" id="saveRunPose" class="primary wide hidden" data-testid="save-run-pose">Save Run Pose</button>
-            <button type="button" id="saveDrawing" class="primary wide" data-testid="save-pose">Save to library</button>
-            <button type="button" id="overwriteDrawing" class="wide" data-testid="overwrite-pose">Overwrite selected library item</button>
-            <button type="button" id="loadFromLibrary" class="wide" data-testid="load-library">Load from library</button>
             <label>Save as
-              <select id="saveKind">
+              <select id="saveKind" data-testid="save-kind">
                 <option value="pose">Character / Pose</option>
                 <option value="prop">Prop</option>
               </select>
             </label>
-            <input id="saveName" type="text" maxlength="40" placeholder="Name this drawing" />
-            <div id="studioLibrary" class="asset-grid studio-library"></div>
+            <label>Folder
+              <select id="saveFolder" data-testid="save-folder"></select>
+            </label>
+            <label>File name
+              <input id="saveName" type="text" maxlength="40" placeholder="Name this drawing" data-testid="save-name" />
+            </label>
+            <div class="save-library-row">
+              <button type="button" id="saveDrawing" class="primary save-library-btn" data-testid="save-pose">Save Character to Library</button>
+              <span id="librarySaveLight" class="save-light" data-testid="library-save-light" aria-hidden="true"></span>
+              <span id="librarySaveStatus" class="save-status" data-testid="library-save-status">Saved</span>
+            </div>
+            <button type="button" id="loadFromLibrary" class="wide" data-testid="load-library">Load from library</button>
+            <button type="button" id="addLibraryFolder" data-testid="add-library-folder">Add New Folder</button>
+            <div id="studioLibrary" class="sfx-folders studio-library" data-testid="studio-library"></div>
           </aside>
+        </div>
+      </div>
+    </div>
+
+    <div id="overwriteCharacterModal" class="modal hidden" data-testid="overwrite-character-modal">
+      <div class="modal-card">
+        <h1>Overwrite character?</h1>
+        <p>Do you want to overwrite your existing character?</p>
+        <div class="modal-actions">
+          <button type="button" id="overwriteCharacterYes" class="primary" data-testid="overwrite-character-yes">Yes</button>
+          <button type="button" id="overwriteCharacterNo" data-testid="overwrite-character-no">No</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="libraryFolderModal" class="modal hidden" data-testid="library-folder-modal">
+      <div class="modal-card">
+        <h1 id="libraryFolderModalTitle">Add New Folder</h1>
+        <label>Folder name
+          <input id="libraryFolderName" type="text" maxlength="40" data-testid="library-folder-name" />
+        </label>
+        <div class="modal-actions">
+          <button type="button" id="libraryFolderSave" class="primary" data-testid="library-folder-save">Save</button>
+          <button type="button" id="libraryFolderCancel" data-testid="library-folder-cancel">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="moveLibraryItemModal" class="modal hidden" data-testid="move-library-item-modal">
+      <div class="modal-card">
+        <h1>Move to folder</h1>
+        <label>Folder
+          <select id="moveLibraryFolder" data-testid="move-library-folder"></select>
+        </label>
+        <div class="modal-actions">
+          <button type="button" id="moveLibraryItemSave" class="primary" data-testid="move-library-item-save">Move</button>
+          <button type="button" id="moveLibraryItemCancel" data-testid="move-library-item-cancel">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="deleteLibraryFolderModal" class="modal hidden" data-testid="delete-library-folder-modal">
+      <div class="modal-card">
+        <h1>Delete folder?</h1>
+        <p id="deleteLibraryFolderText">Drawings in this folder will move back to their usual folder.</p>
+        <div class="modal-actions">
+          <button type="button" id="deleteLibraryFolderYes" class="danger" data-testid="delete-library-folder-yes">Delete</button>
+          <button type="button" id="deleteLibraryFolderNo" data-testid="delete-library-folder-no">Cancel</button>
         </div>
       </div>
     </div>

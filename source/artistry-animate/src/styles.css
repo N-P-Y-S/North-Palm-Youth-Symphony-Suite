@@ -1033,6 +1033,7 @@ input[type="text"], input[type="number"], select {
   padding: 16px;
   z-index: 20;
 }
+.modal { z-index: 40; }
 .modal.hidden, .studio.hidden { display: none; }
 .modal-card {
   width: min(520px, 100%);
@@ -1166,6 +1167,54 @@ html[data-theme="dark"] .draw-zoom-bar button.active { background: rgba(212, 175
   box-shadow: 0 8px 24px var(--shadow);
 }
 .studio-tools { overflow: auto; padding: 10px; border-left: 1px solid var(--line); }
+.save-library-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0;
+}
+.save-library-btn {
+  min-height: 36px;
+  padding: 6px 10px;
+  font-size: 13px;
+  width: auto;
+}
+.save-light {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #8b95a3;
+  flex: 0 0 auto;
+}
+.save-light.on {
+  background: #2f9e62;
+  box-shadow: 0 0 0 3px rgba(47, 158, 98, 0.22);
+}
+.save-status {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+.save-status.on { color: #2f9e62; }
+.save-status:not(.on) { visibility: hidden; }
+.studio-library { margin-top: 8px; }
+.studio-library-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: center;
+}
+.studio-library-item .asset-card { width: 100%; }
+.studio-folder-actions {
+  display: flex;
+  gap: 4px;
+  padding: 0 8px 8px;
+}
+.studio-folder-actions button {
+  min-height: 36px;
+  font-size: 13px;
+  font-weight: 400;
+}
 .studio-tools button, .studio-tools .file-btn { min-height: 36px; padding: 6px 10px; }
 .studio-history button {
   min-height: 44px;

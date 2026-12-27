@@ -61,6 +61,7 @@ export class DrawingPad {
   private spacePan = false;
   color = "#1a1a1a";
   size = 8;
+  artRevision = 0;
   opacity = 1;
   pressureEnabled = true;
   handMode = false;
@@ -179,6 +180,7 @@ export class DrawingPad {
   clear(record = true): void {
     if (record) this.snapshot();
     this.ctx.clearRect(0, 0, this.art.width, this.art.height);
+    this.artRevision += 1;
     this.clearStroke();
     this.mouthRegion = null;
     this.ghostMouthSrc = null;
@@ -232,6 +234,7 @@ export class DrawingPad {
     const w = img.width * scale;
     const h = img.height * scale;
     this.ctx.drawImage(img, (this.art.width - w) / 2, (this.art.height - h) / 2, w, h);
+    this.artRevision += 1;
     this.mouthRegion = rig ? { ...rig.region } : null;
     this.mouthShapes = rig ? rig.shapes.map((shape) => ({ ...shape })) : [];
     this.activeMouthIndex = this.mouthShapes.length ? 0 : -1;
@@ -301,6 +304,7 @@ export class DrawingPad {
       this.activeMouthIndex = this.mouthShapes.length - 1;
       this.editingMouthIndex = -1;
     }
+    this.artRevision += 1;
     this.notify();
     return true;
   }
@@ -328,6 +332,7 @@ export class DrawingPad {
     }
     if (added) this.activeMouthIndex = this.mouthShapes.length - 1;
     this.editingMouthIndex = -1;
+    if (added) this.artRevision += 1;
     this.paint();
     this.notify();
     return added;
@@ -338,6 +343,7 @@ export class DrawingPad {
     if (!shape) return;
     this.snapshot();
     this.mouthShapes[index] = { ...shape, sound };
+    this.artRevision += 1;
     this.notify();
   }
 
@@ -353,6 +359,7 @@ export class DrawingPad {
     if (record) this.snapshot();
     const next = { ...mouthTransformOf(shape), ...partial };
     this.mouthShapes[index] = { ...shape, ...next };
+    this.artRevision += 1;
     if (this.editingMouthIndex === index) await this.redrawEditingMouth();
     this.notify();
   }
@@ -366,6 +373,7 @@ export class DrawingPad {
     if (!this.mouthShapes.length) return;
     this.snapshot();
     this.mouthShapes = this.mouthShapes.map((shape) => ({ ...shape, ...current }));
+    this.artRevision += 1;
     this.notify();
   }
 
@@ -384,6 +392,7 @@ export class DrawingPad {
     this.snapshot();
     this.ghostMouthSrc = this.extractRegion(this.mouthRegion);
     coverMouthDrawing(this.ctx, this.mouthRegion);
+    this.artRevision += 1;
     this.editingMouthIndex = -1;
     this.paint();
     this.notify();
@@ -397,6 +406,7 @@ export class DrawingPad {
     const region = this.mouthRegion;
     coverMouthDrawing(this.ctx, region);
     drawMouthInRegion(this.ctx, img, region, shape);
+    this.artRevision += 1;
     this.activeMouthIndex = index;
     this.editingMouthIndex = index;
     this.ghostMouthSrc = null;
@@ -421,6 +431,7 @@ export class DrawingPad {
       if (this.editingMouthIndex === index) this.editingMouthIndex = -1;
       else if (this.editingMouthIndex > index) this.editingMouthIndex -= 1;
     }
+    this.artRevision += 1;
     this.notify();
   }
 
@@ -436,6 +447,7 @@ export class DrawingPad {
     const py = Math.max(0, Math.min(this.art.height - 1, Math.floor(y)));
     this.snapshot();
     floodFill(this.ctx, px, py, this.color, this.opacity);
+    this.artRevision += 1;
     if (this.mouthRegion) repairMouthHole(this.ctx, this.mouthRegion);
     this.paint();
     this.notify();
@@ -558,6 +570,7 @@ export class DrawingPad {
 
   private restore(snapshot: StudioSnapshot): void {
     this.ctx.putImageData(snapshot.pixels, 0, 0);
+    this.artRevision += 1;
     this.mouthRegion = snapshot.mouthRegion ? { ...snapshot.mouthRegion } : null;
     this.ghostMouthSrc = snapshot.ghostMouthSrc;
     this.mouthShapes = snapshot.mouthShapes.map((shape) => ({ ...shape }));
@@ -740,7 +753,10 @@ export class DrawingPad {
         const y = Math.max(0, Math.min(...ys));
         const w = Math.min(this.art.width - x, Math.max(...xs) - x);
         const h = Math.min(this.art.height - y, Math.max(...ys) - y);
-        if (w > 6 && h > 6) this.mouthRegion = { x, y, w, h };
+        if (w > 6 && h > 6) {
+          this.mouthRegion = { x, y, w, h };
+          this.artRevision += 1;
+        }
       }
       this.lasso = [];
       this.drawing = false;
@@ -887,6 +903,7 @@ export class DrawingPad {
     }
     this.ctx.drawImage(this.stroke, 0, 0);
     this.ctx.restore();
+    this.artRevision += 1;
     this.clearStroke();
   }
 

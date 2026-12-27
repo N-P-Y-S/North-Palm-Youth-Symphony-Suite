@@ -38,6 +38,15 @@ import {
   splitRunCycle,
   syncTouchingStarts,
 } from "./run";
+import {
+  assetsInLibraryFolder,
+  CHARACTERS_FOLDER,
+  defaultLibraryFolder,
+  isBuiltInLibraryFolder,
+  libraryFolderNames,
+  normalizeLibraryFolders,
+  PROPS_FOLDER,
+} from "./library-folders";
 import { migrateProject } from "./migrate";
 import {
   canAddTrack,
@@ -179,6 +188,13 @@ export function startApp(): void {
   let cameraMode = false;
   let currentInterp: Interp = "smooth";
   let editingAssetId: string | null = null;
+  let penSize = 8;
+  let eraserSize = 16;
+  let savedArtRevision: number | null = null;
+  const openLibraryFolders = new Set<string>();
+  let libraryFolderEdit: string | null = null;
+  let movingLibraryAssetId: string | null = null;
+  let deletingLibraryFolder: string | null = null;
   let view: "home" | "editor" = "home";
   let folders: Folder[] = [];
   let activeFolderId: string | "all" = "all";
@@ -337,6 +353,7 @@ export function startApp(): void {
   function setProject(next: Project, openEditor = true): void {
     pause();
     normalizeTalksWith(next);
+    normalizeLibraryFolders(next);
     project = next;
     rememberProjectSounds();
     rememberProjectStickers();
@@ -557,18 +574,152 @@ export function startApp(): void {
     const poseGrid = $("poseGrid");
     const propGrid = $("propGrid");
     const photoGrid = $("photoGrid");
-    const studioLibrary = $("studioLibrary");
     poseGrid.innerHTML = "";
     propGrid.innerHTML = "";
     photoGrid.innerHTML = "";
-    studioLibrary.innerHTML = "";
     for (const asset of project.assets) {
       const card = makeAssetCard(asset);
       if (asset.kind === "pose") poseGrid.append(card);
       else if (asset.kind === "photo") photoGrid.append(card);
       else if (asset.kind !== "sticker") propGrid.append(card);
-      if (asset.kind !== "photo" && asset.kind !== "sticker") studioLibrary.append(makeAssetCard(asset, true));
     }
+    renderStudioLibrary();
+  }
+
+  function fillFolderSelect(selectEl: HTMLSelectElement, selected: string, kind: "pose" | "prop"): void {
+    const fallback = kind === "prop" ? PROPS_FOLDER : CHARACTERS_FOLDER;
+    const names = libraryFolderNames(project);
+    selectEl.innerHTML = "";
+    for (const name of names) {
+      const option = document.createElement("option");
+      option.value = name;
+      option.textContent = name;
+      selectEl.append(option);
+    }
+    selectEl.value = names.includes(selected) ? selected : fallback;
+  }
+
+  function syncSaveFolderChoices(): void {
+    const kind = select("saveKind").value === "prop" ? "prop" : "pose";
+    const current = select("saveFolder").value;
+    const fallback = kind === "prop" ? PROPS_FOLDER : CHARACTERS_FOLDER;
+    const keepCustom = current && !isBuiltInLibraryFolder(current);
+    fillFolderSelect(select("saveFolder"), keepCustom ? current : fallback, kind);
+  }
+
+  function refreshLibrarySaveLight(): void {
+    const saved = savedArtRevision !== null && savedArtRevision === pad.artRevision && Boolean(editingAssetId);
+    $("librarySaveLight").classList.toggle("on", saved);
+    $("librarySaveStatus").classList.toggle("on", saved);
+  }
+
+  function markLibraryDrawingSaved(): void {
+    savedArtRevision = pad.artRevision;
+    refreshLibrarySaveLight();
+  }
+
+  function applyActiveToolSize(): void {
+    if (pad.currentTool === "pen") pad.size = penSize;
+    if (pad.currentTool === "eraser") pad.size = eraserSize;
+  }
+
+  function syncToolSizeButtons(): void {
+    $("penSizes").querySelectorAll("button").forEach((item) => {
+      item.classList.toggle("active", Number((item as HTMLButtonElement).dataset.size) === penSize);
+    });
+    $("eraserSizes").querySelectorAll("button").forEach((item) => {
+      item.classList.toggle("active", Number((item as HTMLButtonElement).dataset.size) === eraserSize);
+    });
+  }
+
+  function renderStudioLibrary(): void {
+    const studioLibrary = $("studioLibrary");
+    releaseNameScrolls(studioLibrary);
+    studioLibrary.innerHTML = "";
+    normalizeLibraryFolders(project);
+    syncSaveFolderChoices();
+    for (const folderName of libraryFolderNames(project)) {
+      const items = assetsInLibraryFolder(project.assets, folderName);
+      const folder = document.createElement("div");
+      folder.className = "sfx-folder";
+      folder.dataset.testid = `library-folder-${folderName}`;
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = "sfx-folder-toggle";
+      toggle.dataset.testid = `library-folder-toggle-${folderName}`;
+      const open = openLibraryFolders.has(folderName);
+      toggle.setAttribute("aria-expanded", open ? "true" : "false");
+      const count = document.createElement("span");
+      count.className = "sfx-folder-count";
+      count.textContent = String(items.length);
+      toggle.append(makeScrollName(folderName, "sfx-folder-name", toggle), count);
+      toggle.addEventListener("click", () => {
+        if (toggle.dataset.swiped === "1") {
+          toggle.dataset.swiped = "";
+          return;
+        }
+        if (openLibraryFolders.has(folderName)) openLibraryFolders.delete(folderName);
+        else openLibraryFolders.add(folderName);
+        renderStudioLibrary();
+      });
+      folder.append(toggle);
+      if (open) {
+        const body = document.createElement("div");
+        body.className = "sfx-folder-body";
+        if (!isBuiltInLibraryFolder(folderName)) {
+          const actions = document.createElement("div");
+          actions.className = "studio-folder-actions";
+          const rename = document.createElement("button");
+          rename.type = "button";
+          rename.textContent = "Rename";
+          rename.dataset.testid = `rename-library-folder-${folderName}`;
+          rename.addEventListener("click", () => openLibraryFolderModal(folderName));
+          const remove = document.createElement("button");
+          remove.type = "button";
+          remove.textContent = "Delete";
+          remove.dataset.testid = `delete-library-folder-${folderName}`;
+          remove.addEventListener("click", () => {
+            deletingLibraryFolder = folderName;
+            $("deleteLibraryFolderText").textContent = `Delete “${folderName}”? Drawings in it will move back to Characters & Poses or Props.`;
+            $("deleteLibraryFolderModal").classList.remove("hidden");
+          });
+          actions.append(rename, remove);
+          body.append(actions);
+        }
+        if (items.length === 0) {
+          const empty = document.createElement("p");
+          empty.className = "hint";
+          empty.textContent = "Nothing in this folder yet.";
+          body.append(empty);
+        }
+        for (const asset of items) {
+          const row = document.createElement("div");
+          row.className = "studio-library-item";
+          const move = document.createElement("button");
+          move.type = "button";
+          move.textContent = "Move";
+          move.dataset.testid = `move-library-${asset.id}`;
+          move.addEventListener("click", () => {
+            movingLibraryAssetId = asset.id;
+            fillFolderSelect(select("moveLibraryFolder"), asset.category || defaultLibraryFolder(asset.kind) || CHARACTERS_FOLDER, asset.kind === "prop" ? "prop" : "pose");
+            $("moveLibraryItemModal").classList.remove("hidden");
+          });
+          row.append(makeAssetCard(asset, true), move);
+          body.append(row);
+        }
+        folder.append(body);
+      }
+      studioLibrary.append(folder);
+    }
+    refreshLibrarySaveLight();
+  }
+
+  function openLibraryFolderModal(existing: string | null): void {
+    libraryFolderEdit = existing;
+    $("libraryFolderModalTitle").textContent = existing ? "Rename folder" : "Add New Folder";
+    input("libraryFolderName").value = existing ?? "";
+    $("libraryFolderModal").classList.remove("hidden");
+    input("libraryFolderName").focus();
   }
 
   function makeAssetCard(asset: Asset, forStudio = false): HTMLButtonElement {
@@ -582,10 +733,14 @@ export function startApp(): void {
       if (libraryDrag.active || libraryDrag.suppressClick) return;
       selectedAssetId = asset.id;
       if (forStudio) {
-        void pad.loadFromSrc(asset.src, asset.mouthRig ? { region: asset.mouthRig.region, shapes: asset.mouthRig.shapes } : null);
         editingAssetId = asset.id;
         input("saveName").value = asset.name;
-        renderMouthThumbs();
+        select("saveKind").value = asset.kind === "prop" ? "prop" : "pose";
+        fillFolderSelect(select("saveFolder"), asset.category || defaultLibraryFolder(asset.kind) || CHARACTERS_FOLDER, asset.kind === "prop" ? "prop" : "pose");
+        void pad.loadFromSrc(asset.src, asset.mouthRig ? { region: asset.mouthRig.region, shapes: asset.mouthRig.shapes } : null).then(() => {
+          markLibraryDrawingSaved();
+          renderMouthThumbs();
+        });
       }
       renderLibrary();
     });
@@ -2631,9 +2786,12 @@ export function startApp(): void {
     document.querySelectorAll(".tab-panel").forEach((el) => el.classList.remove("active"));
     document.querySelector('.tab-panel[data-panel="draw"]')?.classList.add("active");
     if (asset) {
-      void pad.loadFromSrc(asset.src, asset.mouthRig ? { region: asset.mouthRig.region, shapes: asset.mouthRig.shapes } : null);
       editingAssetId = asset.id;
       input("saveName").value = asset.name;
+      select("saveKind").value = asset.kind === "prop" ? "prop" : "pose";
+      void pad.loadFromSrc(asset.src, asset.mouthRig ? { region: asset.mouthRig.region, shapes: asset.mouthRig.shapes } : null).then(() => {
+        markLibraryDrawingSaved();
+      });
     }
     syncStudioChrome();
     renderMouthThumbs();
@@ -2657,6 +2815,9 @@ export function startApp(): void {
     $("saveMouthShape").textContent =
       pad.editingMouthIndex >= 0 ? `Update Mouth #${pad.editingMouthIndex + 1}` : "+ Save Mouth";
     $("toolMouthJump").classList.toggle("active", tool === "lasso");
+    applyActiveToolSize();
+    syncToolSizeButtons();
+    refreshLibrarySaveLight();
     const transform = pad.currentMouthTransform();
     input("mouthOffsetX").value = String(Math.round(transform.offsetX));
     input("mouthOffsetY").value = String(Math.round(transform.offsetY));
@@ -2888,9 +3049,13 @@ export function startApp(): void {
     };
     $("toolPen").addEventListener("click", () => {
       pad.setTool("pen");
+      applyActiveToolSize();
+      syncToolSizeButtons();
     });
     $("toolEraser").addEventListener("click", () => {
       pad.setTool("eraser");
+      applyActiveToolSize();
+      syncToolSizeButtons();
     });
     $("toolFill").addEventListener("click", () => {
       pad.setTool("fill");
@@ -2915,18 +3080,18 @@ export function startApp(): void {
     });
     $("penSizes").querySelectorAll("button").forEach((item) => {
       item.addEventListener("click", () => {
-        pad.size = Number((item as HTMLButtonElement).dataset.size);
-        $("penSizes").querySelectorAll("button").forEach((el) => el.classList.remove("active"));
-        item.classList.add("active");
+        penSize = Number((item as HTMLButtonElement).dataset.size);
         pad.setTool("pen");
+        applyActiveToolSize();
+        syncToolSizeButtons();
       });
     });
     $("eraserSizes").querySelectorAll("button").forEach((item) => {
       item.addEventListener("click", () => {
-        pad.size = Number((item as HTMLButtonElement).dataset.size);
-        $("eraserSizes").querySelectorAll("button").forEach((el) => el.classList.remove("active"));
-        item.classList.add("active");
+        eraserSize = Number((item as HTMLButtonElement).dataset.size);
         pad.setTool("eraser");
+        applyActiveToolSize();
+        syncToolSizeButtons();
       });
     });
     $("drawUndo").addEventListener("click", () => pad.undo());
@@ -2934,6 +3099,9 @@ export function startApp(): void {
     $("newImage").addEventListener("click", () => {
       if (!window.confirm("Start a new image? This erases the current drawing.")) return;
       pad.clear();
+      editingAssetId = null;
+      savedArtRevision = null;
+      refreshLibrarySaveLight();
     });
     input("onionToggle").addEventListener("change", () => {
       pad.setOnion(pad.lastSavedSrc, input("onionToggle").checked);
@@ -2972,6 +3140,7 @@ export function startApp(): void {
     });
     const saveAsset = async (overwrite: boolean) => {
       const kind = select("saveKind").value === "prop" ? "prop" : "pose";
+      const folder = select("saveFolder").value || defaultLibraryFolder(kind) || CHARACTERS_FOLDER;
       const name = input("saveName").value.trim() || (kind === "pose" ? "Custom Pose" : "Custom Prop");
       const src = pad.toDataUrl();
       const wiggleOn = input("drawWiggle").checked;
@@ -2995,6 +3164,7 @@ export function startApp(): void {
           asset.name = name;
           asset.src = src;
           asset.kind = kind;
+          asset.category = folder;
           asset.mouthRig = mouthRig;
           asset.frames = frames;
           asset.wiggleStrength = wiggleOn ? wiggleStrength : undefined;
@@ -3004,6 +3174,7 @@ export function startApp(): void {
           id: uid("asset"),
           name,
           kind,
+          category: folder,
           src,
           frames,
           wiggleStrength: wiggleOn ? wiggleStrength : undefined,
@@ -3015,6 +3186,7 @@ export function startApp(): void {
       }
       pad.lastSavedSrc = src;
       pad.setOnion(src, input("onionToggle").checked);
+      markLibraryDrawingSaved();
       markDirty();
       preloadProject(project, () => renderAll());
       renderLibrary();
@@ -3036,8 +3208,77 @@ export function startApp(): void {
       preloadProject(project, () => renderStage());
       closeRunPoseStudio();
     });
-    $("saveDrawing").addEventListener("click", () => void saveAsset(false));
-    $("overwriteDrawing").addEventListener("click", () => void saveAsset(true));
+    $("saveDrawing").addEventListener("click", () => {
+      const existing = editingAssetId ? project.assets.find((item) => item.id === editingAssetId) : undefined;
+      if (existing) {
+        $("overwriteCharacterModal").classList.remove("hidden");
+        return;
+      }
+      void saveAsset(false);
+    });
+    $("overwriteCharacterYes").addEventListener("click", () => {
+      $("overwriteCharacterModal").classList.add("hidden");
+      void saveAsset(true);
+    });
+    $("overwriteCharacterNo").addEventListener("click", () => {
+      $("overwriteCharacterModal").classList.add("hidden");
+    });
+    select("saveKind").addEventListener("change", () => syncSaveFolderChoices());
+    $("addLibraryFolder").addEventListener("click", () => openLibraryFolderModal(null));
+    $("libraryFolderCancel").addEventListener("click", () => $("libraryFolderModal").classList.add("hidden"));
+    $("libraryFolderSave").addEventListener("click", () => {
+      const name = input("libraryFolderName").value.trim();
+      if (!name) return;
+      if (isBuiltInLibraryFolder(name)) {
+        toast("That folder name is already used");
+        return;
+      }
+      const folders = project.libraryFolders ?? [];
+      if (libraryFolderEdit) {
+        if (name !== libraryFolderEdit && folders.includes(name)) {
+          toast("That folder name is already used");
+          return;
+        }
+        project.libraryFolders = folders.map((folder) => (folder === libraryFolderEdit ? name : folder));
+        for (const asset of project.assets) {
+          if (asset.category === libraryFolderEdit) asset.category = name;
+        }
+        if (openLibraryFolders.has(libraryFolderEdit)) {
+          openLibraryFolders.delete(libraryFolderEdit);
+          openLibraryFolders.add(name);
+        }
+      } else if (!folders.includes(name)) {
+        project.libraryFolders = [...folders, name];
+      }
+      $("libraryFolderModal").classList.add("hidden");
+      markDirty();
+      renderLibrary();
+    });
+    $("moveLibraryItemCancel").addEventListener("click", () => $("moveLibraryItemModal").classList.add("hidden"));
+    $("moveLibraryItemSave").addEventListener("click", () => {
+      const asset = project.assets.find((item) => item.id === movingLibraryAssetId);
+      if (asset) {
+        asset.category = select("moveLibraryFolder").value;
+        markDirty();
+        renderLibrary();
+      }
+      $("moveLibraryItemModal").classList.add("hidden");
+    });
+    $("deleteLibraryFolderNo").addEventListener("click", () => $("deleteLibraryFolderModal").classList.add("hidden"));
+    $("deleteLibraryFolderYes").addEventListener("click", () => {
+      const folderName = deletingLibraryFolder;
+      if (folderName && !isBuiltInLibraryFolder(folderName)) {
+        project.libraryFolders = (project.libraryFolders ?? []).filter((folder) => folder !== folderName);
+        for (const asset of project.assets) {
+          if (asset.category === folderName) asset.category = defaultLibraryFolder(asset.kind) ?? CHARACTERS_FOLDER;
+        }
+        openLibraryFolders.delete(folderName);
+        markDirty();
+        renderLibrary();
+      }
+      deletingLibraryFolder = null;
+      $("deleteLibraryFolderModal").classList.add("hidden");
+    });
     $("loadFromLibrary").addEventListener("click", () => {
       $("studioLibrary").scrollIntoView({ behavior: "smooth" });
     });
