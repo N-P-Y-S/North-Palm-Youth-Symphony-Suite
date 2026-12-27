@@ -93,10 +93,10 @@
           <div class="menu-wrap">
             <button type="button" id="btnFile" data-testid="file-menu">File ▾</button>
             <div id="fileMenu" class="file-menu hidden" data-testid="file-dropdown">
-              <button type="button" id="menuSave" data-testid="menu-save">Save Current Project</button>
+              <button type="button" id="menuSave" class="save-action" data-testid="menu-save">Save Current Project</button>
               <div class="menu-cloud-group" data-testid="menu-cloud-group">
                 <p class="menu-cloud-label">Cloud</p>
-                <button type="button" id="menuCloudSave" data-testid="menu-cloud-save">Save to Cloud</button>
+                <button type="button" id="menuCloudSave" class="save-action" data-testid="menu-cloud-save">Save to Cloud</button>
                 <button type="button" id="menuCloudOpen" data-testid="menu-cloud-open">Open from Cloud</button>
                 <button type="button" id="menuCloudSync" data-testid="menu-cloud-sync">Sync now</button>
               </div>
@@ -258,7 +258,7 @@
             </div>
             <div id="runPanel" class="run-panel" hidden data-testid="run-panel">
               <div class="run-switch-row">
-                <span class="run-switch-label">Run</span>
+                <span class="run-switch-label">Add Run</span>
                 <button type="button" id="runSwitch" class="ios-switch" role="switch" aria-checked="false" data-testid="run-switch">
                   <span class="ios-switch-knob"></span>
                 </button>
@@ -274,7 +274,7 @@
                   <input id="runBounce" type="checkbox" data-testid="run-bounce" />
                   Bounce
                 </label>
-                <p class="hint run-hint">Tap + to copy this drawing, then redraw the arms and legs. Move the playhead to the end of this piece, then drag and resize him. He glides there while the poses flip.</p>
+                <p class="hint run-hint">Tap + to copy this drawing, then redraw the arms and legs. The poses flip while he follows the same keyframe path.</p>
               </div>
             </div>
             <div id="keyframePanel">
@@ -330,11 +330,13 @@
     <div id="drawStudio" class="studio hidden" data-testid="draw-studio">
       <div class="studio-card">
         <header class="studio-head">
-          <h1>Drawing Studio</h1>
+          <h1 id="studioTitle">Drawing Studio</h1>
           <p id="runPoseBanner" class="run-pose-banner hidden" data-testid="run-pose-banner">Drawing a run pose</p>
           <div class="studio-head-actions">
-            <button type="button" id="newImage" data-testid="new-image">New Image</button>
-            <div class="menu-wrap">
+            <button type="button" id="poseDone" class="run-btn pose-only hidden" data-testid="pose-done">Done</button>
+            <button type="button" id="poseCancel" class="pose-only hidden" data-testid="pose-cancel">Cancel</button>
+            <button type="button" id="newImage" class="pose-hide" data-testid="new-image">New Image</button>
+            <div class="menu-wrap pose-hide">
               <button type="button" id="btnStudioExport" data-testid="studio-export-btn">Export Image</button>
               <div id="studioExportMenu" class="file-menu hidden" data-testid="studio-export-menu">
                 <button type="button" data-studio-export="jpeg" data-testid="studio-export-jpeg">Export JPEG</button>
@@ -342,7 +344,7 @@
                 <button type="button" data-studio-export="transparent" data-testid="studio-export-transparent">Export Transparent PNG</button>
               </div>
             </div>
-            <button type="button" id="closeStudio" data-testid="close-studio">Close</button>
+            <button type="button" id="closeStudio" class="pose-hide" data-testid="close-studio">Close</button>
           </div>
         </header>
         <div class="studio-body">
@@ -362,8 +364,8 @@
             <div class="draw-tools">
               <button type="button" id="toolPen" class="active" data-testid="tool-pen">Pen</button>
               <button type="button" id="toolEraser" data-testid="tool-eraser">Eraser</button>
-              <button type="button" id="toolFill" data-testid="tool-fill">Fill / Bucket</button>
-              <button type="button" id="toolMouth" data-testid="tool-mouth">Highlight Mouth</button>
+              <button type="button" id="toolFill" class="pose-hide" data-testid="tool-fill">Fill / Bucket</button>
+              <button type="button" id="toolMouth" class="pose-hide mouth-btn" data-testid="tool-mouth">Highlight Mouth</button>
             </div>
             <div class="draw-tools studio-history">
               <button type="button" id="drawUndo" data-testid="draw-undo" disabled>Undo</button>
@@ -394,20 +396,20 @@
             </div>
             <label class="check"><input id="pressureToggle" type="checkbox" checked data-testid="pressure-toggle" /> Pressure (stylus)</label>
             <label class="check"><input id="onionToggle" type="checkbox" /> Onion skin</label>
-            <label class="check"><input id="drawWiggle" type="checkbox" /> Wiggle Lines</label>
-            <label class="wiggle-strength">Wiggle strength
+            <label class="check pose-hide"><input id="drawWiggle" type="checkbox" /> Wiggle Lines</label>
+            <label class="wiggle-strength pose-hide">Wiggle strength
               <span class="opacity-ends"><span>Subtle</span><span>Strong</span></span>
               <input id="drawWiggleStrength" type="range" min="0.5" max="4" step="0.1" value="1.8" data-testid="draw-wiggle-strength" />
             </label>
-            <div class="mouth-rig" data-testid="mouth-rig">
+            <div class="mouth-rig pose-hide" data-testid="mouth-rig">
               <h2>Mouth Rig</h2>
               <p class="hint">Circle the mouth, tap +, then add more talking shapes. Use Edit on a card to change that mouth in place.</p>
               <div class="draw-tools">
-                <button type="button" id="toolMouthJump" data-testid="highlight-mouth">Highlight Mouth</button>
-                <button type="button" id="saveMouthShape" class="primary" data-testid="save-mouth">+ Save Mouth</button>
-                <button type="button" id="addMouthShape" data-testid="add-mouth">Add additional mouth shape</button>
+                <button type="button" id="toolMouthJump" class="mouth-btn" data-testid="highlight-mouth">Highlight Mouth</button>
+                <button type="button" id="saveMouthShape" class="mouth-btn" data-testid="save-mouth">+ Save Mouth</button>
+                <button type="button" id="addMouthShape" class="mouth-btn" data-testid="add-mouth">Add additional mouth shape</button>
               </div>
-              <label class="file-btn wide" data-testid="import-mouths-label">
+              <label class="file-btn wide mouth-btn" data-testid="import-mouths-label">
                 Import Mouth Shapes
                 <input id="importMouthShapes" type="file" accept="image/png,image/webp,image/svg+xml,image/*" multiple hidden data-testid="import-mouths" />
               </label>
@@ -423,33 +425,33 @@
                   <input id="mouthScale" type="range" min="0.4" max="2" step="0.05" value="1" data-testid="mouth-scale" />
                 </label>
                 <div class="draw-tools">
-                  <button type="button" id="mouthResetTransform" data-testid="mouth-reset-transform">Reset</button>
-                  <button type="button" id="mouthApplyAll" data-testid="mouth-apply-all">Apply position to all mouths</button>
+                  <button type="button" id="mouthResetTransform" class="mouth-btn" data-testid="mouth-reset-transform">Reset</button>
+                  <button type="button" id="mouthApplyAll" class="mouth-btn" data-testid="mouth-apply-all">Apply position to all mouths</button>
                 </div>
               </div>
               <div id="mouthThumbs" class="mouth-thumbs" data-testid="mouth-thumbs"></div>
             </div>
-            <button type="button" id="saveRunPose" class="primary wide hidden" data-testid="save-run-pose">Save Run Pose</button>
-            <label>Save as
+            <button type="button" id="saveRunPose" class="hidden" data-testid="save-run-pose" hidden>Save Run Pose</button>
+            <label class="pose-hide">Save as
               <select id="saveKind" data-testid="save-kind">
                 <option value="pose">Character / Pose</option>
                 <option value="prop">Prop</option>
               </select>
             </label>
-            <label>Folder
+            <label class="pose-hide">Folder
               <select id="saveFolder" data-testid="save-folder"></select>
             </label>
-            <label>File name
+            <label class="pose-hide">File name
               <input id="saveName" type="text" maxlength="40" placeholder="Name this drawing" data-testid="save-name" />
             </label>
-            <div class="save-library-row">
-              <button type="button" id="saveDrawing" class="primary save-library-btn" data-testid="save-pose">Save Character to Library</button>
+            <div class="save-library-row pose-hide">
+              <button type="button" id="saveDrawing" class="save-action save-library-btn" data-testid="save-pose">Save Character to Library</button>
               <span id="librarySaveLight" class="save-light" data-testid="library-save-light" aria-hidden="true"></span>
               <span id="librarySaveStatus" class="save-status" data-testid="library-save-status">Saved</span>
             </div>
-            <button type="button" id="loadFromLibrary" class="wide" data-testid="load-library">Load from library</button>
-            <button type="button" id="addLibraryFolder" data-testid="add-library-folder">Add New Folder</button>
-            <div id="studioLibrary" class="sfx-folders studio-library" data-testid="studio-library"></div>
+            <button type="button" id="loadFromLibrary" class="wide pose-hide" data-testid="load-library">Load from library</button>
+            <button type="button" id="addLibraryFolder" class="pose-hide" data-testid="add-library-folder">Add New Folder</button>
+            <div id="studioLibrary" class="sfx-folders studio-library pose-hide" data-testid="studio-library"></div>
           </aside>
         </div>
       </div>

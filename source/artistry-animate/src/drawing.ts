@@ -67,6 +67,7 @@ export class DrawingPad {
   handMode = false;
   onionSrc: string | null = null;
   onionOn = false;
+  showMouthGuide = true;
   lastSavedSrc: string | null = null;
   mouthRegion: MouthRegion | null = null;
   ghostMouthSrc: string | null = null;
@@ -608,7 +609,7 @@ export class DrawingPad {
   }
 
   private drawMouthOverlay(): void {
-    if (this.mouthRegion) {
+    if (this.mouthRegion && this.showMouthGuide) {
       this.view.save();
       this.view.strokeStyle = "#e23b3b";
       this.view.lineWidth = 2;

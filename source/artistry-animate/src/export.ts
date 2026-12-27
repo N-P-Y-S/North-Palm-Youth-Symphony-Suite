@@ -59,7 +59,7 @@ export async function exportProjectVideo(
   project: Project,
   onProgress: (value: number, label: string) => void,
 ): Promise<{ blob: Blob; filename: string }> {
-  const duration = projectDuration(project);
+  const duration = Math.max(projectDuration(project), 1 / 24);
   const canvas = document.createElement("canvas");
   canvas.width = project.width;
   canvas.height = project.height;

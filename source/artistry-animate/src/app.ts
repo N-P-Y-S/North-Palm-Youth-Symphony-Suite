@@ -31,10 +31,7 @@ import {
   upsertTransformKeyframe,
 } from "./keyframes";
 import {
-  applyRunDrag,
-  clipPoseTransform,
   defaultRunCycle,
-  runTransformAt,
   splitRunCycle,
   syncTouchingStarts,
 } from "./run";
@@ -384,17 +381,10 @@ export function startApp(): void {
   }
 
   function itemTransform(clip: Clip, at = time): Transform {
-    if (clip.run?.enabled) return runTransformAt(clip, at, false);
-    return clipPoseTransform(clip, at);
+    return transformAt(clip, at);
   }
 
   function recordItemTransform(clip: Clip, next: Transform): void {
-    if (clip.run?.enabled) {
-      applyRunDrag(clip, time, next);
-      const hit = findClip(project, clip.id);
-      if (hit) syncTouchingStarts(hit.track);
-      return;
-    }
     upsertTransformKeyframe(clip, time, next, currentInterp);
   }
 
@@ -409,7 +399,6 @@ export function startApp(): void {
       const src = characterDrawingSrc(clip);
       if (src) clip.run.poses = [{ id: uid("run"), src }];
     }
-    if (!clip.run.endTransform) clip.run.endTransform = { ...itemTransform(clip, clip.start) };
     return clip.run;
   }
 
@@ -493,9 +482,14 @@ export function startApp(): void {
         : asset.src;
     const loadSrc = run.poses[poseIndex]?.src ?? onionSrc;
     $("drawStudio").classList.remove("hidden");
+    $("drawStudio").classList.add("pose-mode");
+    $("studioTitle").textContent = `Draw Running Pose ${poseIndex + 1}`;
     $("runPoseBanner").classList.remove("hidden");
-    $("runPoseBanner").textContent = `Redraw run pose ${poseIndex + 1}. The previous pose is the faint onion skin.`;
-    $("saveRunPose").classList.remove("hidden");
+    $("runPoseBanner").textContent = "The previous pose is the faint onion skin. Face and mouth stay in place.";
+    $("poseDone").classList.remove("hidden");
+    $("poseCancel").classList.remove("hidden");
+    pad.setTool("pen");
+    pad.showMouthGuide = false;
     void pad.loadFromSrc(loadSrc, asset.mouthRig ? { region: asset.mouthRig.region, shapes: asset.mouthRig.shapes } : null).then(() => {
       pad.lastSavedSrc = pad.toDataUrl();
       pad.setOnion(onionSrc, true);
@@ -508,10 +502,14 @@ export function startApp(): void {
 
   function closeRunPoseStudio(): void {
     runPoseEdit = null;
+    pad.showMouthGuide = true;
     pad.setOnion(null, false);
     input("onionToggle").checked = false;
     $("runPoseBanner").classList.add("hidden");
-    $("saveRunPose").classList.add("hidden");
+    $("poseDone").classList.add("hidden");
+    $("poseCancel").classList.add("hidden");
+    $("drawStudio").classList.remove("pose-mode");
+    $("studioTitle").textContent = "Drawing Studio";
     $("drawStudio").classList.add("hidden");
     document.querySelectorAll(".tab").forEach((el) => el.classList.remove("active"));
     document.querySelector('.tab[data-tab="library"]')?.classList.add("active");
@@ -538,7 +536,7 @@ export function startApp(): void {
       clip = makeClip({
         name: "Camera",
         start: 0,
-        duration: Math.max(duration(), 8),
+        duration: Math.max(duration(), 2),
         transform: defaultTransform(project),
         cameraKeyframes: [{ t: 0, camera: defaultCamera(), interp: "smooth" }],
       });
@@ -1552,7 +1550,7 @@ export function startApp(): void {
     $("interpSmooth").classList.toggle("active", currentInterp === "smooth");
     $("interpSnap").classList.toggle("active", currentInterp === "snap");
     renderRunPanel(hit);
-    $("keyframePanel").hidden = hit.track.kind === "character" && Boolean(hit.clip.run?.enabled);
+    $("keyframePanel").hidden = false;
     const list = $("keyframeList");
     list.innerHTML = "";
     for (const key of clipKeys(hit.track, hit.clip)) {
@@ -1943,8 +1941,15 @@ export function startApp(): void {
 
   function play(): void {
     if (playing) return;
+    const end = duration();
+    if (end <= 0) {
+      time = 0;
+      pause();
+      renderAll();
+      return;
+    }
     playing = true;
-    playOffset = time >= duration() ? 0 : time;
+    playOffset = time >= end - 1 / 240 ? 0 : time;
     playStarted = performance.now();
     void startLiveAudio(playOffset);
     const tick = () => {
@@ -2199,9 +2204,6 @@ export function startApp(): void {
       pushHistory();
       const run = ensureRun(hit.clip);
       run.enabled = !run.enabled;
-      if (run.enabled) {
-        run.endTransform = run.endTransform ?? { ...itemTransform(hit.clip, hit.clip.start) };
-      }
       markDirty();
       renderAll();
     });
@@ -2780,7 +2782,12 @@ export function startApp(): void {
   }
 
   function openStudio(asset?: Asset): void {
-    $("drawStudio").classList.remove("hidden");
+    if (runPoseEdit) closeRunPoseStudio();
+    pad.showMouthGuide = true;
+    $("drawStudio").classList.remove("hidden", "pose-mode");
+    $("studioTitle").textContent = "Drawing Studio";
+    $("poseDone").classList.add("hidden");
+    $("poseCancel").classList.add("hidden");
     document.querySelectorAll(".tab").forEach((el) => el.classList.remove("active"));
     document.querySelector('.tab[data-tab="draw"]')?.classList.add("active");
     document.querySelectorAll(".tab-panel").forEach((el) => el.classList.remove("active"));
@@ -2866,6 +2873,7 @@ export function startApp(): void {
       actions.className = "mouth-card-actions";
       const edit = document.createElement("button");
       edit.type = "button";
+      edit.className = "mouth-btn";
       edit.textContent = "Edit";
       edit.title = `Edit mouth shape ${index + 1}`;
       edit.dataset.testid = `mouth-edit-${index}`;
@@ -3191,6 +3199,8 @@ export function startApp(): void {
       preloadProject(project, () => renderAll());
       renderLibrary();
     };
+    $("poseDone").addEventListener("click", () => $("saveRunPose").click());
+    $("poseCancel").addEventListener("click", () => closeRunPoseStudio());
     $("saveRunPose").addEventListener("click", () => {
       if (!runPoseEdit) return;
       const hit = findClip(project, runPoseEdit.clipId);
