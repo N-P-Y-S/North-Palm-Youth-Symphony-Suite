@@ -195,19 +195,22 @@ export function paintWaveform(
   const data = buffer.getChannelData(0);
   const startSample = Math.floor(offsetSec * buffer.sampleRate);
   const span = Math.max(1, Math.floor(durationSec * buffer.sampleRate));
-  const step = Math.max(1, Math.floor(span / Math.max(1, w)));
+  const dpr = Math.max(1, ctx.getTransform().a || 1);
+  const columns = Math.max(1, Math.round(w * dpr));
+  const step = Math.max(1, Math.floor(span / columns));
   ctx.strokeStyle = color;
+  ctx.lineWidth = 1 / dpr;
   ctx.beginPath();
-  for (let px = 0; px < w; px += 1) {
+  for (let column = 0; column < columns; column += 1) {
     let min = 1;
     let max = -1;
-    const start = startSample + px * step;
+    const start = startSample + column * step;
     for (let i = 0; i < step; i += 1) {
       const v = data[start + i] ?? 0;
       if (v < min) min = v;
       if (v > max) max = v;
     }
-    const cx = x + px;
+    const cx = x + column / dpr;
     ctx.moveTo(cx, y + ((1 + min) * h) / 2);
     ctx.lineTo(cx, y + ((1 + max) * h) / 2);
   }

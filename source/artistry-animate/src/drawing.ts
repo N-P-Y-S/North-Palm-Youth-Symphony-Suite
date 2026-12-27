@@ -1,4 +1,5 @@
 import { drawMouthInRegion, mouthTransformOf, type MouthTransform } from "./mouth-layout";
+import { coverMouthDrawing, knockoutMouthBackground, repairMouthHole } from "./mouth-cover";
 import type { MouthRegion, MouthShape, MouthSoundTag } from "./types";
 
 export type DrawTool = "pen" | "eraser" | "lasso" | "fill";
@@ -245,9 +246,10 @@ export class DrawingPad {
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(region.w));
     canvas.height = Math.max(1, Math.round(region.h));
-    const ctx = canvas.getContext("2d");
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
     if (!ctx) return "";
     ctx.drawImage(this.art, region.x, region.y, region.w, region.h, 0, 0, canvas.width, canvas.height);
+    knockoutMouthBackground(ctx);
     return canvas.toDataURL("image/png");
   }
 
@@ -257,10 +259,10 @@ export class DrawingPad {
     const canvas = document.createElement("canvas");
     canvas.width = this.art.width;
     canvas.height = this.art.height;
-    const ctx = canvas.getContext("2d");
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
     if (!ctx) return this.toDataUrl();
     ctx.drawImage(this.art, 0, 0);
-    ctx.clearRect(this.mouthRegion.x, this.mouthRegion.y, this.mouthRegion.w, this.mouthRegion.h);
+    coverMouthDrawing(ctx, this.mouthRegion);
     return canvas.toDataURL("image/png");
   }
 
@@ -372,7 +374,7 @@ export class DrawingPad {
     if (!shape || !this.mouthRegion) return;
     const img = await loadImage(shape.src);
     const region = this.mouthRegion;
-    this.ctx.clearRect(region.x, region.y, region.w, region.h);
+    coverMouthDrawing(this.ctx, region);
     drawMouthInRegion(this.ctx, img, region, shape);
     this.paint();
   }
@@ -381,7 +383,7 @@ export class DrawingPad {
     if (!this.mouthRegion) return;
     this.snapshot();
     this.ghostMouthSrc = this.extractRegion(this.mouthRegion);
-    this.ctx.clearRect(this.mouthRegion.x, this.mouthRegion.y, this.mouthRegion.w, this.mouthRegion.h);
+    coverMouthDrawing(this.ctx, this.mouthRegion);
     this.editingMouthIndex = -1;
     this.paint();
     this.notify();
@@ -393,7 +395,7 @@ export class DrawingPad {
     const img = await loadImage(shape.src);
     this.snapshot();
     const region = this.mouthRegion;
-    this.ctx.clearRect(region.x, region.y, region.w, region.h);
+    coverMouthDrawing(this.ctx, region);
     drawMouthInRegion(this.ctx, img, region, shape);
     this.activeMouthIndex = index;
     this.editingMouthIndex = index;
@@ -434,6 +436,7 @@ export class DrawingPad {
     const py = Math.max(0, Math.min(this.art.height - 1, Math.floor(y)));
     this.snapshot();
     floodFill(this.ctx, px, py, this.color, this.opacity);
+    if (this.mouthRegion) repairMouthHole(this.ctx, this.mouthRegion);
     this.paint();
     this.notify();
   }
@@ -494,7 +497,10 @@ export class DrawingPad {
     if (onion) {
       this.previewCtx.save();
       this.previewCtx.globalAlpha = 0.22;
-      this.previewCtx.drawImage(onion, 0, 0, this.preview.width, this.preview.height);
+      const scale = Math.min(this.preview.width / onion.width, this.preview.height / onion.height);
+      const w = onion.width * scale;
+      const h = onion.height * scale;
+      this.previewCtx.drawImage(onion, (this.preview.width - w) / 2, (this.preview.height - h) / 2, w, h);
       this.previewCtx.restore();
     }
     this.previewCtx.drawImage(this.art, 0, 0);
@@ -1103,12 +1109,13 @@ async function fitMouthImage(file: File, region: MouthRegion): Promise<string> {
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.round(region.w));
   canvas.height = Math.max(1, Math.round(region.h));
-  const ctx = canvas.getContext("2d");
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
   if (!ctx) return "";
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   const scale = Math.min(canvas.width / Math.max(1, img.width), canvas.height / Math.max(1, img.height));
   const w = img.width * scale;
   const h = img.height * scale;
   ctx.drawImage(img, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
+  knockoutMouthBackground(ctx);
   return canvas.toDataURL("image/png");
 }

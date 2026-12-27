@@ -1,7 +1,7 @@
 import { uid } from "./ids";
 import { cloneTransform, transformAt } from "./keyframes";
 import type { Clip, RunCycle, RunPose, RunSpeed, Track, Transform } from "./types";
-import { FPS, RUN_POSE_MAX, RUN_POSE_MIN, RUN_SPEED_FRAMES } from "./types";
+import { FPS, RUN_POSE_MAX, RUN_SPEED_FRAMES } from "./types";
 
 export function defaultRunCycle(poses: RunPose[] = []): RunCycle {
   return {
@@ -24,7 +24,7 @@ export function cloneRunCycle(run: RunCycle | undefined): RunCycle | undefined {
 }
 
 export function runIsActive(clip: Clip): boolean {
-  return Boolean(clip.run?.enabled && (clip.run.poses?.length ?? 0) >= RUN_POSE_MIN);
+  return Boolean(clip.run?.enabled && (clip.run.poses?.length ?? 0) >= 1);
 }
 
 export function runStartTransform(clip: Clip): Transform {

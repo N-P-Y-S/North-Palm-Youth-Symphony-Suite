@@ -1,8 +1,10 @@
 import { amplitudeAt } from "./audio";
 import { cameraAtClip, defaultCamera } from "./keyframes";
 import { mouthIndexFor as pickMouthIndex } from "./lipsync";
+import { preparedMouthBody, preparedMouthShape } from "./mouth-cover";
 import { drawMouthInRegion } from "./mouth-layout";
 import { clipPoseTransform, runIsActive, runPoseIndex } from "./run";
+import { mouthlessRunPose } from "./run-mouth";
 import type { Asset, CameraState, Clip, MouthRig, Project, Track, Transform, TransitionKind } from "./types";
 import { TRANSITION_SEC } from "./types";
 
@@ -253,19 +255,21 @@ function overlayMouth(
   body: HTMLImageElement,
   time: number,
   project: Project,
+  region = rig.region,
 ): void {
   const index = mouthIndexFor(rig, project, time);
   const shape = rig.shapes[index] ?? rig.shapes[0];
   const mouth = shape ? getCachedImage(shape.src) : null;
   if (!mouth) return;
+  const prepared = preparedMouthShape(mouth, shape.src);
   drawMouthInRegion(
     ctx,
-    mouth,
+    prepared,
     {
-      x: rig.region.x - body.width / 2,
-      y: rig.region.y - body.height / 2,
-      w: rig.region.w,
-      h: rig.region.h,
+      x: region.x - body.width / 2,
+      y: region.y - body.height / 2,
+      w: region.w,
+      h: region.h,
     },
     shape,
   );
@@ -284,7 +288,8 @@ function drawMouthRig(
     : rig.bodySrc;
   const body = getCachedImage(boiled);
   if (!body) return false;
-  ctx.drawImage(body, -body.width / 2, -body.height / 2);
+  const prepared = preparedMouthBody(body, boiled, rig.region, body.width, body.height);
+  ctx.drawImage(prepared, -prepared.width / 2, -prepared.height / 2);
   overlayMouth(ctx, rig, body, time, project);
   return true;
 }
@@ -303,8 +308,13 @@ function drawRunPose(
   const base = getCachedImage(asset.mouthRig?.bodySrc ?? asset.src);
   const baseW = base?.naturalWidth || poseImg.naturalWidth;
   const baseH = base?.naturalHeight || poseImg.naturalHeight;
+  if (asset.mouthRig?.shapes.length && base) {
+    const prepared = mouthlessRunPose(poseImg, base, asset.mouthRig.region);
+    ctx.drawImage(prepared.canvas, -baseW / 2, -baseH / 2);
+    overlayMouth(ctx, asset.mouthRig, base, time, project, asset.mouthRig.region);
+    return true;
+  }
   drawFittedImage(ctx, poseImg, baseW, baseH);
-  if (asset.mouthRig?.shapes.length && base) overlayMouth(ctx, asset.mouthRig, base, time, project);
   return true;
 }
 
