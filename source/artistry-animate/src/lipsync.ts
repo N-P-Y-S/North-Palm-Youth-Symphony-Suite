@@ -1,4 +1,5 @@
-import type { MouthRig, MouthShape, MouthSoundTag, Project } from "./types";
+import { voiceTracksForLipSync } from "./talks-with";
+import type { MouthRig, MouthShape, MouthSoundTag, Project, Track } from "./types";
 
 export type AudioBufferLookup = (src: string) => AudioBuffer | null;
 
@@ -113,9 +114,10 @@ function talkingClipAt(
   project: Project,
   time: number,
   getBuffer: AudioBufferLookup,
+  characterTrack?: Track | null,
 ): { buffer: AudioBuffer; local: number; key: string } | null {
   let best: { buffer: AudioBuffer; local: number; key: string; rms: number } | null = null;
-  for (const track of project.tracks.filter((item) => item.kind === "voice")) {
+  for (const track of voiceTracksForLipSync(project, characterTrack)) {
     for (const clip of track.clips) {
       if (time < clip.start || time >= clip.start + clip.duration || !clip.audioSrc) continue;
       const buffer = getBuffer(clip.audioSrc);
@@ -183,9 +185,10 @@ export function mouthIndexFor(
   project: Project,
   time: number,
   getBuffer: AudioBufferLookup,
+  characterTrack?: Track | null,
 ): number {
   if (rig.shapes.length <= 1) return 0;
-  const clip = talkingClipAt(project, time, getBuffer);
+  const clip = talkingClipAt(project, time, getBuffer, characterTrack);
   const tagged = hasTaggedMouths(rig.shapes);
   if (!clip) {
     if (!tagged) return 0;
@@ -193,7 +196,7 @@ export function mouthIndexFor(
     return closed >= 0 ? closed : 0;
   }
   const raw = analyzeVisemeAt(clip.buffer, clip.local, project.talkSensitivity);
-  const viseme = smoothViseme(`${project.id}:${clip.key}`, raw, time);
+  const viseme = smoothViseme(`${project.id}:${characterTrack?.id ?? "all"}:${clip.key}`, raw, time);
 
   if (!tagged) {
     if (viseme === "closed") return 0;

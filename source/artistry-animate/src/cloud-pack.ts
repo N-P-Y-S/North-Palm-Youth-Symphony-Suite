@@ -1,6 +1,7 @@
 import { CLOUD_FORMAT } from "./cloud-config";
 import { bytesToDataUrl, extensionForMime, parseDataUrl, sha256Hex } from "./cloud-hash";
 import { cloneProject } from "./project";
+import { normalizeTalksWith } from "./talks-with";
 import type { Project } from "./types";
 import { APP_VERSION } from "./types";
 
@@ -195,6 +196,7 @@ export function unpackProjectFromCloud(
   blobs: Map<string, { mime: string; bytes: Uint8Array }>,
 ): Project {
   const project = cloneProject(file.project);
+  normalizeTalksWith(project);
   const slots = collectSlots(project);
   for (const slot of slots) {
     const src = slot.get();

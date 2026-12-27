@@ -141,8 +141,8 @@ export function talkingAmplitude(project: Project, time: number): number {
   return peak;
 }
 
-export function mouthIndexFor(rig: MouthRig, project: Project, time: number): number {
-  return pickMouthIndex(rig, project, time, getAudioBuffer);
+export function mouthIndexFor(rig: MouthRig, project: Project, time: number, characterTrack?: Track | null): number {
+  return pickMouthIndex(rig, project, time, getAudioBuffer, characterTrack);
 }
 
 function adjacentPair(track: Track, clip: Clip): { prev: Clip | null; next: Clip | null } {
@@ -256,8 +256,9 @@ function overlayMouth(
   time: number,
   project: Project,
   region = rig.region,
+  characterTrack?: Track | null,
 ): void {
-  const index = mouthIndexFor(rig, project, time);
+  const index = mouthIndexFor(rig, project, time, characterTrack);
   const shape = rig.shapes[index] ?? rig.shapes[0];
   const mouth = shape ? getCachedImage(shape.src) : null;
   if (!mouth) return;
@@ -280,6 +281,7 @@ function drawMouthRig(
   asset: Asset,
   time: number,
   project: Project,
+  characterTrack?: Track | null,
 ): boolean {
   const rig = asset.mouthRig;
   if (!rig || rig.shapes.length === 0) return false;
@@ -290,7 +292,7 @@ function drawMouthRig(
   if (!body) return false;
   const prepared = preparedMouthBody(body, boiled, rig.region, body.width, body.height);
   ctx.drawImage(prepared, -prepared.width / 2, -prepared.height / 2);
-  overlayMouth(ctx, rig, body, time, project);
+  overlayMouth(ctx, rig, body, time, project, rig.region, characterTrack);
   return true;
 }
 
@@ -300,6 +302,7 @@ function drawRunPose(
   clip: Clip,
   time: number,
   project: Project,
+  characterTrack?: Track | null,
 ): boolean {
   if (!runIsActive(clip) || !clip.run) return false;
   const pose = clip.run.poses[runPoseIndex(clip, time)] ?? clip.run.poses[0];
@@ -311,7 +314,7 @@ function drawRunPose(
   if (asset.mouthRig?.shapes.length && base) {
     const prepared = mouthlessRunPose(poseImg, base, asset.mouthRig.region);
     ctx.drawImage(prepared.canvas, -baseW / 2, -baseH / 2);
-    overlayMouth(ctx, asset.mouthRig, base, time, project, asset.mouthRig.region);
+    overlayMouth(ctx, asset.mouthRig, base, time, project, asset.mouthRig.region, characterTrack);
     return true;
   }
   drawFittedImage(ctx, poseImg, baseW, baseH);
@@ -344,7 +347,7 @@ function drawClip(
   ctx.translate(transform.x, transform.y);
   ctx.rotate((transform.rotation * Math.PI) / 180);
   ctx.scale(transform.scale, transform.scale);
-  if (!drawRunPose(ctx, asset, clip, sampleTime, project) && !drawMouthRig(ctx, asset, sampleTime, project)) {
+  if (!drawRunPose(ctx, asset, clip, sampleTime, project, track) && !drawMouthRig(ctx, asset, sampleTime, project, track)) {
     const img = getCachedImage(assetFrame(asset, sampleTime));
     if (img) ctx.drawImage(img, -img.width / 2, -img.height / 2);
   }
@@ -365,12 +368,62 @@ export function clipSampleTime(clip: Clip, time: number): number {
   return Math.min(Math.max(time, clip.start), clip.start + clip.duration - 1 / 240);
 }
 
+const ALIGN_EPS = 1 / 24;
+const GHOST_ALPHA = 0.24;
+
+function nearTime(time: number, target: number): boolean {
+  return Math.abs(time - target) <= ALIGN_EPS;
+}
+
+function alignmentNeighborIds(project: Project, time: number, selectedClipId?: string | null): Set<string> {
+  const skip = new Set<string>();
+  if (!selectedClipId) return skip;
+  const hit = findClip(project, selectedClipId);
+  if (!hit || hit.track.kind !== "character") return skip;
+  const clip = hit.clip;
+  const end = clip.start + clip.duration;
+  const sorted = [...hit.track.clips].sort((a, b) => a.start - b.start);
+  const index = sorted.findIndex((item) => item.id === clip.id);
+  const prev = index > 0 ? sorted[index - 1] : undefined;
+  const next = index >= 0 && index < sorted.length - 1 ? sorted[index + 1] : undefined;
+  if (next && nearTime(time, end) && Math.abs(end - next.start) < 1 / 20) skip.add(next.id);
+  if (prev && nearTime(time, clip.start) && Math.abs(prev.start + prev.duration - clip.start) < 1 / 20) skip.add(prev.id);
+  return skip;
+}
+
+function drawAlignmentGhosts(
+  ctx: CanvasRenderingContext2D,
+  project: Project,
+  time: number,
+  selectedClipId?: string | null,
+): void {
+  if (!selectedClipId) return;
+  const hit = findClip(project, selectedClipId);
+  if (!hit || hit.track.kind !== "character") return;
+  const clip = hit.clip;
+  const end = clip.start + clip.duration;
+  const sorted = [...hit.track.clips].sort((a, b) => a.start - b.start);
+  const index = sorted.findIndex((item) => item.id === clip.id);
+  const prev = index > 0 ? sorted[index - 1] : undefined;
+  const next = index >= 0 && index < sorted.length - 1 ? sorted[index + 1] : undefined;
+  ctx.save();
+  ctx.globalAlpha = GHOST_ALPHA;
+  if (next && nearTime(time, end) && Math.abs(end - next.start) < 1 / 20) {
+    drawClip(ctx, project, hit.track, next, next.start);
+  }
+  if (prev && nearTime(time, clip.start) && Math.abs(prev.start + prev.duration - clip.start) < 1 / 20) {
+    drawClip(ctx, project, hit.track, prev, prev.start + prev.duration - 1 / 240);
+  }
+  ctx.restore();
+}
+
 export function renderProject(
   canvas: HTMLCanvasElement,
   project: Project,
   time: number,
   selectedClipId?: string | null,
   cameraMode = false,
+  showAlignmentGhost = false,
 ): void {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
@@ -388,13 +441,18 @@ export function renderProject(
   const visual = project.tracks.filter((track) =>
     track.kind === "character" || track.kind === "prop" || track.kind === "text",
   );
+  const ghostSkip = showAlignmentGhost && !cameraMode ? alignmentNeighborIds(project, time, selectedClipId) : null;
   for (const track of visual) {
     for (const clip of track.clips) {
+      if (ghostSkip?.has(clip.id)) continue;
       const window = clipDrawWindow(track, clip);
       if (time >= window.start && (time < window.end || (clip.id === selectedClipId && time <= window.end + 1 / 48))) {
         drawClip(ctx, project, track, clip, time);
       }
     }
+  }
+  if (showAlignmentGhost && !cameraMode) {
+    drawAlignmentGhosts(ctx, project, time, selectedClipId);
   }
   ctx.restore();
 

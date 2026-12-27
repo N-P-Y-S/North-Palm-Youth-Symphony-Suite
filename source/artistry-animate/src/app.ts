@@ -12,6 +12,7 @@ import {
 import { hexToHsv, hsvToHex, paintColorWheel, pickWheelColor } from "./color-wheel";
 import { DrawingPad } from "./drawing";
 import { exportProjectFrame, exportProjectVideo } from "./export";
+import { clipAtTrackTime, nextTrackStop, trackNavStops } from "./timeline-nav";
 import { HistoryStack } from "./history";
 import { clamp, downloadBlob, formatTime, readFileAsDataUrl, uid } from "./ids";
 import {
@@ -77,6 +78,15 @@ import {
   type ThemeName,
 } from "./settings";
 import { analyzeVisemeAt, mouthIndexFor, resetLipSyncState } from "./lipsync";
+import {
+  charactersTalkingWith,
+  fallbackTalksWithAfterVoiceDelete,
+  normalizeTalksWith,
+  TALKS_WITH_ALL,
+  TALKS_WITH_NONE,
+  talksWithOf,
+  voiceTrackLabel,
+} from "./talks-with";
 import { attachScrollSlider, syncAllScrollSliders } from "./scroll-slider";
 import { makeWiggleFrames } from "./stick";
 import { trimClipEnd, trimClipStart } from "./clip-trim";
@@ -302,6 +312,7 @@ export function startApp(): void {
 
   function setProject(next: Project, openEditor = true): void {
     pause();
+    normalizeTalksWith(next);
     project = next;
     time = 0;
     selectedClipId = null;
@@ -944,15 +955,92 @@ export function startApp(): void {
     ctx.save();
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
-    ctx.lineWidth = 1.7;
+    ctx.lineWidth = 1.6;
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    if (locked) {
+      ctx.beginPath();
+      ctx.roundRect(x + 1, y + 7, 12, 9, 1.6);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(x + 4, y + 7);
+      ctx.lineTo(x + 4, y + 4.2);
+      ctx.arc(x + 7, y + 4.2, 3, Math.PI, 0);
+      ctx.lineTo(x + 10, y + 7);
+      ctx.stroke();
+      ctx.fillStyle = document.documentElement.dataset.theme === "dark" ? "#0b1a2e" : "#ffffff";
+      ctx.beginPath();
+      ctx.arc(x + 7, y + 11.2, 1.15, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.beginPath();
+      ctx.roundRect(x + 1, y + 7, 12, 9, 1.6);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(x + 4, y + 7);
+      ctx.lineTo(x + 4, y + 3.4);
+      ctx.arc(x + 7.4, y + 3.4, 3.2, Math.PI, Math.PI * 0.08);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function trackMenuMark(track: Track): string {
+    if (track.kind === "character") return "▾";
+    return canAddTrack(project, track.kind) || tracksOfKind(project, track.kind).length > 1 ? "▾" : "+";
+  }
+
+  function paintTrackLabel(
+    ctx: CanvasRenderingContext2D,
+    track: Track,
+    y: number,
+    colors: { label: string },
+  ): void {
+    const talking = track.kind === "voice" ? charactersTalkingWith(project, track.id) : [];
+    ctx.fillStyle = colors.label;
+    ctx.font = '12px "Plus Jakarta Sans", "Segoe UI", sans-serif';
+    ctx.fillText(track.name, 28, talking.length ? y + 17 : y + 24, LABEL_W - 54);
+    if (!talking.length) return;
+    ctx.globalAlpha = 0.78;
+    ctx.font = '10px "Plus Jakarta Sans", "Segoe UI", sans-serif';
+    ctx.fillText(talking.join(", "), 28, y + 32, LABEL_W - 54);
+    ctx.globalAlpha = track.locked ? 0.72 : 1;
+  }
+
+  function paintLockedTrack(ctx: CanvasRenderingContext2D, y: number, width: number): void {
+    const dark = document.documentElement.dataset.theme === "dark";
+    ctx.save();
+    ctx.fillStyle = dark ? "rgba(4, 10, 20, 0.34)" : "rgba(23, 50, 77, 0.10)";
+    ctx.fillRect(0, y, width, ROW_H);
     ctx.beginPath();
-    ctx.roundRect(x, y + 6, 12, 9, 2);
-    ctx.stroke();
+    ctx.rect(0, y, width, ROW_H);
+    ctx.clip();
+    ctx.strokeStyle = dark ? "rgba(232, 212, 139, 0.18)" : "rgba(23, 50, 77, 0.16)";
+    ctx.lineWidth = 1;
     ctx.beginPath();
-    if (locked) ctx.arc(x + 6, y + 6, 4, Math.PI, 0);
-    else ctx.arc(x + 8.2, y + 6, 4, Math.PI * 1.05, Math.PI * 0.1, true);
+    for (let x = -ROW_H; x < width + ROW_H; x += 9) {
+      ctx.moveTo(x, y + ROW_H);
+      ctx.lineTo(x + ROW_H, y);
+    }
     ctx.stroke();
     ctx.restore();
+  }
+
+  function hideTimelineTip(): void {
+    $("timelineTip").classList.add("hidden");
+    timeline.removeAttribute("title");
+  }
+
+  function showTimelineTip(text: string, clientY: number): void {
+    const tip = $("timelineTip");
+    tip.textContent = text;
+    tip.classList.remove("hidden");
+    const rect = timeline.getBoundingClientRect();
+    const left = Math.min(window.innerWidth - 120, rect.left + LABEL_W + 10);
+    const top = Math.max(8, clientY - 14);
+    tip.style.left = `${Math.round(left)}px`;
+    tip.style.top = `${Math.round(top)}px`;
+    timeline.title = text;
   }
 
   function clipColor(track: Track, selected: boolean): string {
@@ -1006,12 +1094,13 @@ export function startApp(): void {
       ctx.fillStyle = index % 2 ? colors.alt : colors.bg;
       ctx.fillRect(0, y, width, ROW_H);
       ctx.fillStyle = colors.label;
-      drawPadlock(ctx, 8, y + 12, Boolean(track.locked), colors.label);
-      ctx.font = '12px "Plus Jakarta Sans", "Segoe UI", sans-serif';
-      ctx.fillText(track.name, 28, y + 24, LABEL_W - 54);
+      ctx.globalAlpha = track.locked ? 0.72 : 1;
+      drawPadlock(ctx, 7, y + 11, Boolean(track.locked), colors.label);
+      paintTrackLabel(ctx, track, y, colors);
+      ctx.globalAlpha = 1;
       if (track.kind !== "camera") {
         ctx.fillStyle = colors.ink;
-        ctx.fillText(canAddTrack(project, track.kind) || tracksOfKind(project, track.kind).length > 1 ? "▾" : "+", LABEL_W - 22, y + 25);
+        ctx.fillText(trackMenuMark(track), LABEL_W - 22, y + 25);
       }
       for (const clip of track.clips) {
         const x = LABEL_W + clip.start * pxPerSec;
@@ -1050,6 +1139,14 @@ export function startApp(): void {
           ctx.fillRect(x, y + 8, 6, ROW_H - 16);
           ctx.fillRect(x + w - 6, y + 8, 6, ROW_H - 16);
         }
+      }
+      if (track.locked) {
+        paintLockedTrack(ctx, y, width);
+        ctx.fillStyle = colors.label;
+        ctx.globalAlpha = 0.9;
+        drawPadlock(ctx, 7, y + 11, true, colors.label);
+        paintTrackLabel(ctx, track, y, colors);
+        ctx.globalAlpha = 1;
       }
       for (const seam of adjacentSeams(track)) {
         const sx = LABEL_W + seam.time * pxPerSec;
@@ -1114,7 +1211,7 @@ export function startApp(): void {
 
   function renderStage(): void {
     fitStage();
-    renderProject(stage, project, stageTime(), selectedClipId, cameraMode);
+    renderProject(stage, project, stageTime(), selectedClipId, cameraMode, !playing);
     $("timeLabel").textContent = formatTime(time);
     $("btnPlayPause").textContent = playing ? "Pause" : "Play";
   }
@@ -1317,14 +1414,14 @@ export function startApp(): void {
   function jumpKeyframe(direction: -1 | 1): void {
     const hit = currentSelection();
     if (!hit) return;
-    const times = clipKeys(hit.track, hit.clip).map((key) => hit.clip.start + key.t).sort((a, b) => a - b);
-    if (times.length === 0) return;
-    if (direction < 0) {
-      const prev = [...times].reverse().find((value) => value < time - 1 / 48);
-      time = prev ?? times[0]!;
-    } else {
-      const next = times.find((value) => value > time + 1 / 48);
-      time = next ?? times[times.length - 1]!;
+    const stops = trackNavStops(hit.track);
+    const next = nextTrackStop(stops, time, direction);
+    if (next == null) return;
+    time = next;
+    const landed = clipAtTrackTime(hit.track, time);
+    if (landed) {
+      selectedClipId = landed.id;
+      selectedTrackId = hit.track.id;
     }
     renderAll();
   }
@@ -1707,9 +1804,55 @@ export function startApp(): void {
     return Math.floor((y - HEADER_H) / ROW_H);
   }
 
+  function addTalksWithChoices(menu: HTMLElement, track: Track): void {
+    const heading = document.createElement("div");
+    heading.className = "track-menu-heading";
+    heading.textContent = "Talks with";
+    menu.append(heading);
+    const current = talksWithOf(track);
+    const voices = tracksOfKind(project, "voice");
+    const choices: { value: string; label: string; testid: string }[] = [
+      ...voices.map((voice, index) => ({
+        value: voice.id,
+        label: voiceTrackLabel(voice, index + 1),
+        testid: `talks-with-${voice.id}`,
+      })),
+      { value: TALKS_WITH_ALL, label: "All soundtracks", testid: "talks-with-all" },
+      { value: TALKS_WITH_NONE, label: "Nobody", testid: "talks-with-none" },
+    ];
+    for (const choice of choices) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "track-menu-choice";
+      button.dataset.testid = choice.testid;
+      button.setAttribute("aria-checked", choice.value === current ? "true" : "false");
+      button.setAttribute("role", "menuitemradio");
+      const mark = document.createElement("span");
+      mark.className = "track-menu-check";
+      mark.textContent = choice.value === current ? "✓" : "";
+      const label = document.createElement("span");
+      label.textContent = choice.label;
+      button.append(mark, label);
+      button.addEventListener("click", () => {
+        if (track.locked) {
+          toast("This track is locked");
+          return;
+        }
+        pushHistory();
+        track.talksWith = choice.value;
+        menu.classList.add("hidden");
+        markDirty();
+        renderAll();
+      });
+      menu.append(button);
+    }
+  }
+
   function openTrackMenu(track: Track, clientX: number, clientY: number): void {
     const menu = $("trackMenu");
     menu.innerHTML = "";
+    menu.setAttribute("role", "menu");
+    if (track.kind === "character") addTalksWithChoices(menu, track);
     if (canAddTrack(project, track.kind)) {
       const add = document.createElement("button");
       add.type = "button";
@@ -1736,6 +1879,7 @@ export function startApp(): void {
       del.addEventListener("click", () => {
         pushHistory();
         project.tracks = project.tracks.filter((item) => item.id !== track.id);
+        if (track.kind === "voice") fallbackTalksWithAfterVoiceDelete(project, track.id);
         if (selectedTrackId === track.id) selectedTrackId = firstTrack(project, track.kind)?.id ?? null;
         menu.classList.add("hidden");
         markDirty();
@@ -1744,9 +1888,13 @@ export function startApp(): void {
       menu.append(del);
     }
     if (!menu.childElementCount) return;
-    menu.style.left = `${clientX}px`;
-    menu.style.top = `${clientY}px`;
     menu.classList.remove("hidden");
+    const width = menu.offsetWidth;
+    const height = menu.offsetHeight;
+    const left = Math.max(8, Math.min(clientX, window.innerWidth - width - 8));
+    const top = Math.max(8, Math.min(clientY, window.innerHeight - height - 8));
+    menu.style.left = `${left}px`;
+    menu.style.top = `${top}px`;
   }
 
   function openTransitionPopover(clip: Clip, clientX: number, clientY: number): void {
@@ -1780,6 +1928,7 @@ export function startApp(): void {
   function bindTimeline(): void {
     timeline.style.touchAction = "none";
     timeline.addEventListener("pointerdown", (event) => {
+      hideTimelineTip();
       $("transitionPopover").classList.add("hidden");
       $("trackMenu").classList.add("hidden");
       timeline.setPointerCapture(event.pointerId);
@@ -1855,7 +2004,18 @@ export function startApp(): void {
       renderAll();
     });
     timeline.addEventListener("pointermove", (event) => {
-      if (!timelineDrag.mode) return;
+      if (!timelineDrag.mode) {
+        const { x, y } = canvasXY(event);
+        const track = y >= HEADER_H ? project.tracks[trackIndexAt(y)] : undefined;
+        if (track && x < 28) {
+          timeline.style.cursor = "pointer";
+          showTimelineTip(track.locked ? "Unlock track" : "Lock track", event.clientY);
+        } else {
+          timeline.style.cursor = "";
+          hideTimelineTip();
+        }
+        return;
+      }
       if (timelineDrag.mode === "scrub") {
         startEdgeScroll(event.clientX);
         const { x } = canvasXY(event);
@@ -1922,6 +2082,10 @@ export function startApp(): void {
     };
     timeline.addEventListener("pointerup", end);
     timeline.addEventListener("pointercancel", end);
+    timeline.addEventListener("pointerleave", () => {
+      timeline.style.cursor = "";
+      hideTimelineTip();
+    });
     timeline.addEventListener("dragover", (event) => event.preventDefault());
     timeline.addEventListener("drop", (event) => {
       event.preventDefault();
@@ -2810,7 +2974,6 @@ export function startApp(): void {
     $("btnPrevKey").addEventListener("click", () => jumpKeyframe(-1));
     $("btnNextKey").addEventListener("click", () => jumpKeyframe(1));
     $("btnSplitClip").addEventListener("click", splitSelected);
-    $("btnSliceClip").addEventListener("click", splitSelected);
     $("btnUndo").addEventListener("click", undo);
     $("btnRedo").addEventListener("click", redo);
     $("btnHome").addEventListener("click", () => {
@@ -3108,8 +3271,8 @@ export function startApp(): void {
     (window as unknown as { __aaLipsync?: unknown }).__aaLipsync = {
       analyzeVisemeAt,
       setAudioBuffer,
-      mouthIndexFor: (rig: unknown, project: unknown, time: number) =>
-        mouthIndexFor(rig as never, project as never, time, getAudioBuffer),
+      mouthIndexFor: (rig: unknown, project: unknown, time: number, characterTrack?: unknown) =>
+        mouthIndexFor(rig as never, project as never, time, getAudioBuffer, characterTrack as never),
     };
     bindInspector();
     bindStage();
