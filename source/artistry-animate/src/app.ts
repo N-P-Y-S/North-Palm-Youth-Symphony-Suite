@@ -106,6 +106,17 @@ import {
   soundFileUrl,
 } from "./sound-library";
 import { BUILTIN_STICKERS, MY_STICKERS, STICKER_CATEGORIES, type LibrarySticker } from "./sticker-library";
+import { blobToDataUrl, decodeAnimatedFrames, loadStickerCatalog, searchFreeStickers, svgToPngDataUrl, type StickerCatalog } from "./sticker-catalog";
+import {
+  STICKER_PAGE_SIZE,
+  STICKER_SOURCES,
+  pageStickerHits,
+  sourceById,
+  usedStickerSources,
+  youtubeCreditLine,
+  type FreeStickerHit,
+  type StickerSourceId,
+} from "./sticker-search";
 import { attachScrollSlider, syncAllScrollSliders } from "./scroll-slider";
 import { makeWiggleFrames } from "./stick";
 import { trimClipEnd, trimClipStart } from "./clip-trim";
@@ -235,6 +246,11 @@ export function startApp(): void {
   const openStickerFolders = new Set<string>();
   let pendingStickerUpload: { src: string; fileName: string } | null = null;
   let editingStickerId: string | null = null;
+  let stickerCatalog: StickerCatalog | null = null;
+  let stickerSearchHits: FreeStickerHit[] = [];
+  let stickerSearchShown = STICKER_PAGE_SIZE;
+  let stickerSearchEnabled = new Set<StickerSourceId>(STICKER_SOURCES.map((source) => source.id));
+  let stickerAnimRaf = 0;
   let runPoseEdit: { clipId: string; poseIndex: number } | null = null;
 
   const stageDrag = {
@@ -1194,7 +1210,18 @@ export function startApp(): void {
         changed = true;
       }
       if (!deviceStickers.some((item) => item.id === asset.id) && !BUILTIN_STICKERS.some((item) => item.id === asset.id)) {
-        deviceStickers.push({ id: asset.id, name: asset.name, category, src: asset.src });
+        deviceStickers.push({
+          id: asset.id,
+          name: asset.name,
+          category,
+          src: asset.src,
+          frames: asset.frames,
+          frameFps: asset.frameFps,
+          animated: asset.animated,
+          source: asset.source,
+          license: asset.license,
+          originalName: asset.originalName,
+        });
         changed = true;
       }
     }
@@ -1208,6 +1235,12 @@ export function startApp(): void {
       existing.src = sticker.src;
       existing.category = stickerCategoryName(sticker);
       existing.kind = "sticker";
+      existing.frames = sticker.frames;
+      existing.frameFps = sticker.frameFps;
+      existing.animated = sticker.animated;
+      existing.source = sticker.source;
+      existing.license = sticker.license;
+      existing.originalName = sticker.originalName;
       return existing;
     }
     const asset: Asset = {
@@ -1216,6 +1249,12 @@ export function startApp(): void {
       kind: "sticker",
       src: sticker.src,
       category: stickerCategoryName(sticker),
+      frames: sticker.frames,
+      frameFps: sticker.frameFps,
+      animated: sticker.animated,
+      source: sticker.source,
+      license: sticker.license,
+      originalName: sticker.originalName,
     };
     project.assets.push(asset);
     return asset;
@@ -1286,6 +1325,161 @@ export function startApp(): void {
       list.append(folder);
     }
     refreshNameFades(list);
+  }
+
+  function renderStickerCredits(): void {
+    const list = $("stickerCreditList");
+    const sources = usedStickerSources([...deviceStickers, ...project.assets]);
+    list.innerHTML = "";
+    $("stickerCreditEmpty").classList.toggle("hidden", sources.length > 0);
+    for (const source of sources) {
+      const item = document.createElement("li");
+      item.textContent = source.credit;
+      list.append(item);
+    }
+    button("copyStickerCredits").disabled = usedStickerSources(project.assets).length === 0;
+  }
+
+  function renderStickerSourceChips(): void {
+    const row = $("stickerSourceChips");
+    row.innerHTML = "";
+    for (const source of STICKER_SOURCES) {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      const selected = stickerSearchEnabled.has(source.id);
+      chip.textContent = selected ? `✓ ${source.label}` : source.label;
+      chip.dataset.testid = `sticker-source-${source.id}`;
+      chip.classList.toggle("active", selected);
+      chip.setAttribute("aria-pressed", selected ? "true" : "false");
+      chip.addEventListener("click", () => {
+        if (stickerSearchEnabled.has(source.id)) stickerSearchEnabled.delete(source.id);
+        else stickerSearchEnabled.add(source.id);
+        if (stickerSearchEnabled.size === 0) stickerSearchEnabled.add(source.id);
+        renderStickerSourceChips();
+        if (input("stickerSearchInput").value.trim()) void runStickerSearch();
+      });
+      row.append(chip);
+    }
+  }
+
+  function renderStickerSearchResults(): void {
+    const grid = $("stickerSearchGrid");
+    grid.innerHTML = "";
+    const page = pageStickerHits(stickerSearchHits, stickerSearchShown);
+    for (const hit of page) {
+      const tile = document.createElement("div");
+      tile.className = "sticker-hit";
+      tile.dataset.testid = `sticker-hit-${hit.id}`;
+      const img = document.createElement("img");
+      img.alt = "";
+      img.src = hit.previewUrl;
+      const name = document.createElement("strong");
+      name.textContent = hit.label;
+      const badge = document.createElement("span");
+      badge.className = "sticker-source-badge";
+      badge.dataset.testid = "sticker-source-badge";
+      badge.textContent = hit.sourceLabel;
+      const action = document.createElement("button");
+      action.type = "button";
+      const imported = deviceStickers.some((sticker) => sticker.iconId === hit.id);
+      action.textContent = imported ? "Imported" : "Import";
+      action.disabled = imported;
+      action.dataset.testid = `import-free-sticker-${hit.id}`;
+      action.addEventListener("click", () => {
+        void importFreeSticker(hit, action);
+      });
+      tile.append(img, name, badge, action);
+      grid.append(tile);
+    }
+    $("stickerSearchMore").classList.toggle("hidden", stickerSearchShown >= stickerSearchHits.length);
+  }
+
+  async function runStickerSearch(): Promise<void> {
+    const query = input("stickerSearchInput").value.trim();
+    const status = $("stickerSearchStatus");
+    stickerSearchShown = STICKER_PAGE_SIZE;
+    if (!query) {
+      stickerSearchHits = [];
+      status.textContent = "Type a word like happy, sad, or ambulance.";
+      renderStickerSearchResults();
+      return;
+    }
+    if (!navigator.onLine && !stickerCatalog) {
+      stickerSearchHits = [];
+      status.textContent = "Stickers need the internet to search. Imported stickers still work offline.";
+      renderStickerSearchResults();
+      return;
+    }
+    status.textContent = "Searching…";
+    try {
+      stickerCatalog = stickerCatalog ?? (await loadStickerCatalog());
+      stickerSearchHits = await searchFreeStickers(query, [...stickerSearchEnabled], stickerCatalog);
+      status.textContent = stickerSearchHits.length
+        ? `${stickerSearchHits.length} sticker${stickerSearchHits.length === 1 ? "" : "s"} found.`
+        : "No free stickers matched that word. Try another word.";
+    } catch {
+      stickerSearchHits = [];
+      status.textContent = navigator.onLine
+        ? "Could not search free stickers right now. Try again in a moment."
+        : "Stickers need the internet to search. Imported stickers still work offline.";
+    }
+    renderStickerSearchResults();
+  }
+
+  async function importFreeSticker(hit: FreeStickerHit, action: HTMLButtonElement): Promise<void> {
+    if (deviceStickers.some((sticker) => sticker.iconId === hit.id)) return;
+    action.disabled = true;
+    action.textContent = "Importing…";
+    try {
+      const response = await fetch(hit.importUrl);
+      if (!response.ok) throw new Error("download failed");
+      const source = sourceById(hit.source);
+      const category = source?.label ?? "Reactions";
+      let src = "";
+      let frames: string[] | undefined;
+      let frameFps: number | undefined;
+      if (hit.animated) {
+        const blob = await response.blob();
+        src = await blobToDataUrl(blob);
+        try {
+          const decoded = await decodeAnimatedFrames(blob);
+          frames = decoded.frames;
+          frameFps = decoded.fps;
+        } catch {
+          frames = undefined;
+        }
+      } else {
+        const svg = await response.text();
+        src = await svgToPngDataUrl(svg, 512);
+      }
+      if (!deviceStickerCategories.includes(category)) deviceStickerCategories.push(category);
+      const sticker: LibrarySticker = {
+        id: uid("sticker"),
+        name: hit.label,
+        category,
+        src,
+        frames,
+        frameFps,
+        animated: Boolean(hit.animated && frames && frames.length > 1),
+        source: hit.source,
+        license: hit.license,
+        originalName: hit.name,
+        iconId: hit.id,
+      };
+      deviceStickers.push(sticker);
+      project.stickerCategories = [...deviceStickerCategories];
+      openStickerFolders.add(category);
+      await persistStickerLibrary();
+      markDirty();
+      renderStickers();
+      renderStickerCredits();
+      action.textContent = "Imported";
+      toast(`Imported ${hit.label}`);
+    } catch {
+      action.disabled = false;
+      action.textContent = "Import";
+      toast(navigator.onLine ? "Could not import that sticker" : "Stickers need the internet to import. Try again when you are online.");
+    }
   }
 
   function stickerCard(sticker: LibrarySticker): HTMLElement {
@@ -1895,9 +2089,23 @@ export function startApp(): void {
     return time;
   }
 
+  function scheduleStickerAnimation(): void {
+    if (stickerAnimRaf || playing || view !== "editor") return;
+    const live = project.assets.some((asset) => asset.animated && asset.frames && asset.frames.length > 1);
+    if (!live) return;
+    const tick = () => {
+      stickerAnimRaf = 0;
+      if (playing || view !== "editor") return;
+      if (!project.assets.some((asset) => asset.animated && asset.frames && asset.frames.length > 1)) return;
+      renderStage();
+    };
+    stickerAnimRaf = requestAnimationFrame(tick);
+  }
+
   function renderStage(): void {
     fitStage();
-    renderProject(stage, project, stageTime(), selectedClipId, cameraMode, !playing);
+    renderProject(stage, project, stageTime(), selectedClipId, cameraMode, !playing, true);
+    scheduleStickerAnimation();
     $("timeLabel").textContent = formatTime(time);
     $("btnPlayPause").textContent = playing ? "Pause" : "Play";
   }
@@ -1906,6 +2114,7 @@ export function startApp(): void {
     if (view !== "editor") return;
     renderLibrary();
     renderStickers();
+    renderStickerCredits();
     renderSfx();
     renderSoundtrack();
     renderInspector();
@@ -3829,6 +4038,39 @@ export function startApp(): void {
       markDirty();
       renderSfx();
     });
+    $("searchFreeStickers").addEventListener("click", () => {
+      renderStickerSourceChips();
+      $("stickerSearchModal").classList.remove("hidden");
+      input("stickerSearchInput").focus();
+    });
+    $("stickerSearchClose").addEventListener("click", () => $("stickerSearchModal").classList.add("hidden"));
+    $("stickerSearchGo").addEventListener("click", () => {
+      void runStickerSearch();
+    });
+    $("stickerSearchMore").addEventListener("click", () => {
+      stickerSearchShown += STICKER_PAGE_SIZE;
+      renderStickerSearchResults();
+    });
+    input("stickerSearchInput").addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        void runStickerSearch();
+      }
+    });
+    input("stickerSearchInput").addEventListener("change", () => {
+      void runStickerSearch();
+    });
+    $("copyStickerCredits").addEventListener("click", () => {
+      const line = youtubeCreditLine(usedStickerSources(project.assets));
+      if (!line) {
+        toast("Place an imported sticker on the stage first");
+        return;
+      }
+      void navigator.clipboard.writeText(line).then(
+        () => toast("Credit line copied"),
+        () => toast("Could not copy the credit line"),
+      );
+    });
     input("stickerUpload").addEventListener("change", async () => {
       const file = input("stickerUpload").files?.[0];
       input("stickerUpload").value = "";
@@ -3987,6 +4229,7 @@ export function startApp(): void {
       el.checked = el.value === theme;
     });
     $("settingsModal").classList.remove("hidden");
+    renderStickerCredits();
     renderShortcuts();
     requestAnimationFrame(() => syncAllScrollSliders());
   }
