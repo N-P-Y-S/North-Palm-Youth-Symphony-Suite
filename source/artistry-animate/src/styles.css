@@ -822,7 +822,9 @@ input[type="text"], input[type="number"], select {
 }
 .sfx-folder-toggle {
   width: 100%;
+  height: 52px;
   min-height: 52px;
+  max-height: 52px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -831,17 +833,65 @@ input[type="text"], input[type="number"], select {
   border-radius: 0;
   background: transparent;
   color: var(--ink);
-  font-weight: 800;
+  font-weight: 400;
+  font-size: 14px;
   text-align: left;
-  padding: 10px 14px;
+  padding: 0 12px;
+  overflow: hidden;
 }
-.sfx-folder-name { min-width: 0; overflow-wrap: break-word; }
-.sfx-folder-count {
-  flex: 0 0 auto;
-  color: var(--muted);
-  font-weight: 700;
+.sfx-folder-name,
+.sfx-name {
+  font-weight: 400;
+  font-size: 14px;
+  line-height: 1.2;
   white-space: nowrap;
 }
+.sfx-folder-count {
+  flex: 0 0 auto;
+  margin-left: auto;
+  color: var(--muted);
+  font-weight: 400;
+  font-size: 14px;
+  white-space: nowrap;
+  text-align: right;
+}
+.sfx-scroll-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: block;
+  height: 100%;
+  overflow: hidden;
+}
+.sfx-scroll {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  white-space: nowrap;
+  scrollbar-width: none;
+  touch-action: pan-x;
+  -webkit-overflow-scrolling: touch;
+  cursor: default;
+}
+.sfx-scroll::-webkit-scrollbar { display: none; height: 0; }
+.sfx-scroll-wrap.is-overflowing::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 22px;
+  pointer-events: none;
+  background: linear-gradient(to right, transparent, var(--card));
+}
+.sfx-row .sfx-scroll-wrap.is-overflowing::after {
+  background: linear-gradient(to right, transparent, var(--panel));
+}
+.sfx-scroll-wrap.is-scrolled-end::after { display: none; }
 .sfx-folder-body { display: grid; gap: 8px; padding: 0 8px 8px; }
 .sfx-row, .sound-card, .key-row {
   display: grid;
@@ -854,25 +904,20 @@ input[type="text"], input[type="number"], select {
   background: var(--panel);
 }
 .sfx-row {
-  grid-template-columns: minmax(0, 1fr);
-  gap: 4px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  height: 52px;
   min-height: 52px;
-}
-.sfx-name {
-  display: block;
-  width: 100%;
-  font-weight: 700;
-  line-height: 1.3;
-  white-space: normal;
-  overflow: visible;
-  overflow-wrap: break-word;
-  word-break: normal;
+  max-height: 52px;
+  padding: 4px 6px 4px 10px;
+  overflow: hidden;
 }
 .sfx-row-actions {
   display: flex;
   justify-content: flex-end;
   align-items: center;
   gap: 6px;
+  flex: 0 0 auto;
 }
 .sfx-icon-btn {
   width: 44px;

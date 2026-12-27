@@ -752,8 +752,109 @@ export function startApp(): void {
     select.value = allSoundCategories().includes(selected) ? selected : MY_SOUNDS;
   }
 
+  const nameScrollObserver = typeof ResizeObserver === "undefined"
+    ? null
+    : new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const scroller = entry.target as HTMLElement;
+        const wrap = scroller.parentElement;
+        if (wrap) updateNameFade(wrap, scroller);
+      }
+    });
+
+  function releaseNameScrolls(list: HTMLElement): void {
+    if (!nameScrollObserver) return;
+    for (const scroller of list.querySelectorAll<HTMLElement>(".sfx-scroll")) {
+      nameScrollObserver.unobserve(scroller);
+    }
+  }
+
+  function updateNameFade(wrap: HTMLElement, scroller: HTMLElement): void {
+    const overflow = scroller.scrollWidth - scroller.clientWidth > 1;
+    const atEnd = scroller.scrollLeft + scroller.clientWidth >= scroller.scrollWidth - 2;
+    wrap.classList.toggle("is-overflowing", overflow);
+    wrap.classList.toggle("is-scrolled-end", !overflow || atEnd);
+  }
+
+  function bindNameScroll(wrap: HTMLElement, scroller: HTMLElement, host: HTMLElement): void {
+    let startX = 0;
+    let startScroll = 0;
+    let dragging = false;
+    const markSwipe = () => {
+      host.dataset.swiped = "1";
+    };
+    const refresh = () => updateNameFade(wrap, scroller);
+    scroller.addEventListener("pointerdown", (event) => {
+      startX = event.clientX;
+      startScroll = scroller.scrollLeft;
+      host.dataset.swiped = "";
+      dragging = event.pointerType === "mouse" && event.button === 0;
+      if (dragging) scroller.setPointerCapture(event.pointerId);
+    });
+    scroller.addEventListener("pointermove", (event) => {
+      if (Math.abs(event.clientX - startX) > 8 || Math.abs(scroller.scrollLeft - startScroll) > 1) markSwipe();
+      if (!dragging) return;
+      scroller.scrollLeft = startScroll - (event.clientX - startX);
+      event.preventDefault();
+    });
+    const endDrag = () => {
+      if (Math.abs(scroller.scrollLeft - startScroll) > 1) markSwipe();
+      dragging = false;
+    };
+    scroller.addEventListener("pointerup", endDrag);
+    scroller.addEventListener("pointercancel", endDrag);
+    scroller.addEventListener("scroll", () => {
+      if (Math.abs(scroller.scrollLeft - startScroll) > 1) markSwipe();
+      refresh();
+    });
+    scroller.addEventListener("click", (event) => {
+      if (host.dataset.swiped !== "1") return;
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    scroller.addEventListener("wheel", (event) => {
+      if (scroller.scrollWidth <= scroller.clientWidth + 1) return;
+      const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+      if (!delta) return;
+      scroller.scrollLeft += delta;
+      event.preventDefault();
+      event.stopPropagation();
+    }, { passive: false });
+    scroller.addEventListener("dragstart", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    refresh();
+    requestAnimationFrame(refresh);
+    void document.fonts?.ready.then(refresh);
+    nameScrollObserver?.observe(scroller);
+  }
+
+  function refreshNameFades(list: HTMLElement): void {
+    for (const wrap of list.querySelectorAll<HTMLElement>(".sfx-scroll-wrap")) {
+      const scroller = wrap.querySelector<HTMLElement>(".sfx-scroll");
+      if (scroller) updateNameFade(wrap, scroller);
+    }
+  }
+
+  function makeScrollName(text: string, nameClass: string, host: HTMLElement): HTMLElement {
+    const wrap = document.createElement("span");
+    wrap.className = "sfx-scroll-wrap";
+    const scroller = document.createElement("span");
+    scroller.className = "sfx-scroll";
+    scroller.dataset.testid = "name-scroll";
+    const label = document.createElement("span");
+    label.className = nameClass;
+    label.textContent = text;
+    scroller.append(label);
+    wrap.append(scroller);
+    bindNameScroll(wrap, scroller, host);
+    return wrap;
+  }
+
   function renderSfx(): void {
     const list = $("sfxList");
+    releaseNameScrolls(list);
     list.innerHTML = "";
     for (const category of allSoundCategories()) {
       const sounds = soundsInCategory(category);
@@ -767,8 +868,16 @@ export function startApp(): void {
       toggle.dataset.testid = `sfx-folder-toggle-${category}`;
       const open = openSoundFolders.has(category);
       toggle.setAttribute("aria-expanded", open ? "true" : "false");
-      toggle.innerHTML = `<span class="sfx-folder-name">${category}</span><span class="sfx-folder-count" aria-label="${sounds.length} sound${sounds.length === 1 ? "" : "s"}">${sounds.length}</span>`;
+      const count = document.createElement("span");
+      count.className = "sfx-folder-count";
+      count.setAttribute("aria-label", `${sounds.length} sound${sounds.length === 1 ? "" : "s"}`);
+      count.textContent = String(sounds.length);
+      toggle.append(makeScrollName(category, "sfx-folder-name", toggle), count);
       toggle.addEventListener("click", () => {
+        if (toggle.dataset.swiped === "1") {
+          toggle.dataset.swiped = "";
+          return;
+        }
         if (openSoundFolders.has(category)) openSoundFolders.delete(category);
         else openSoundFolders.add(category);
         renderSfx();
@@ -790,6 +899,7 @@ export function startApp(): void {
       }
       list.append(folder);
     }
+    refreshNameFades(list);
   }
 
   function soundRow(sound: { id: string; name: string; src: string; duration: number; custom: boolean }): HTMLElement {
@@ -797,9 +907,6 @@ export function startApp(): void {
     row.className = "sfx-row";
     row.draggable = true;
     row.dataset.testid = `sfx-row-${sound.id}`;
-    const label = document.createElement("span");
-    label.className = "sfx-name";
-    label.textContent = sound.name;
     const actions = document.createElement("div");
     actions.className = "sfx-row-actions";
     const preview = document.createElement("button");
@@ -820,7 +927,20 @@ export function startApp(): void {
     add.dataset.testid = `add-sfx-${sound.id}`;
     add.addEventListener("click", () => addLibrarySound(sound));
     actions.append(preview, add);
-    row.append(label, actions);
+    const nameScroll = makeScrollName(sound.name, "sfx-name", row);
+    nameScroll.addEventListener("pointerdown", () => {
+      row.dataset.nameDrag = "1";
+      row.draggable = false;
+    });
+    const restoreRowDrag = () => {
+      row.draggable = true;
+      window.setTimeout(() => {
+        row.dataset.nameDrag = "";
+      }, 0);
+    };
+    nameScroll.addEventListener("pointerup", restoreRowDrag);
+    nameScroll.addEventListener("pointercancel", restoreRowDrag);
+    row.append(nameScroll, actions);
     if (sound.custom) {
       const more = document.createElement("button");
       more.type = "button";
@@ -832,15 +952,24 @@ export function startApp(): void {
       more.addEventListener("click", () => openCustomSoundEditor(sound.id));
       actions.append(more);
       let pressTimer = 0;
-      row.addEventListener("pointerdown", () => {
+      let pressX = 0;
+      row.addEventListener("pointerdown", (event) => {
+        pressX = event.clientX;
         pressTimer = window.setTimeout(() => openCustomSoundEditor(sound.id), 550);
       });
       const clearPress = () => window.clearTimeout(pressTimer);
+      row.addEventListener("pointermove", (event) => {
+        if (Math.abs(event.clientX - pressX) > 8) clearPress();
+      });
       row.addEventListener("pointerup", clearPress);
       row.addEventListener("pointerleave", clearPress);
       row.addEventListener("pointercancel", clearPress);
     }
     row.addEventListener("dragstart", (event) => {
+      if (row.dataset.nameDrag === "1") {
+        event.preventDefault();
+        return;
+      }
       event.dataTransfer?.setData("text/sfx-id", sound.id);
       event.dataTransfer?.setData("text/sfx-custom", sound.custom ? "1" : "0");
     });
@@ -944,6 +1073,7 @@ export function startApp(): void {
   function renderStickers(): void {
     const empty = $("stickerEmpty");
     const list = $("stickerFolders");
+    releaseNameScrolls(list);
     list.innerHTML = "";
     const total = BUILTIN_STICKERS.length + deviceStickers.length;
     empty.classList.toggle("hidden", total > 0);
@@ -959,8 +1089,15 @@ export function startApp(): void {
       toggle.dataset.testid = `sticker-folder-toggle-${category}`;
       const open = openStickerFolders.has(category);
       toggle.setAttribute("aria-expanded", open ? "true" : "false");
-      toggle.innerHTML = `<span>${category}</span><span class="sfx-folder-count">${stickers.length} sticker${stickers.length === 1 ? "" : "s"}</span>`;
+      const count = document.createElement("span");
+      count.className = "sfx-folder-count";
+      count.textContent = `${stickers.length} sticker${stickers.length === 1 ? "" : "s"}`;
+      toggle.append(makeScrollName(category, "sfx-folder-name", toggle), count);
       toggle.addEventListener("click", () => {
+        if (toggle.dataset.swiped === "1") {
+          toggle.dataset.swiped = "";
+          return;
+        }
         if (openStickerFolders.has(category)) openStickerFolders.delete(category);
         else openStickerFolders.add(category);
         renderStickers();
@@ -980,6 +1117,7 @@ export function startApp(): void {
       }
       list.append(folder);
     }
+    refreshNameFades(list);
   }
 
   function stickerCard(sticker: LibrarySticker): HTMLElement {
