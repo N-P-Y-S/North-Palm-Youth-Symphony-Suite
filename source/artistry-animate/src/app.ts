@@ -767,7 +767,7 @@ export function startApp(): void {
       toggle.dataset.testid = `sfx-folder-toggle-${category}`;
       const open = openSoundFolders.has(category);
       toggle.setAttribute("aria-expanded", open ? "true" : "false");
-      toggle.innerHTML = `<span>${category}</span><span class="sfx-folder-count">${sounds.length} sound${sounds.length === 1 ? "" : "s"}</span>`;
+      toggle.innerHTML = `<span class="sfx-folder-name">${category}</span><span class="sfx-folder-count" aria-label="${sounds.length} sound${sounds.length === 1 ? "" : "s"}">${sounds.length}</span>`;
       toggle.addEventListener("click", () => {
         if (openSoundFolders.has(category)) openSoundFolders.delete(category);
         else openSoundFolders.add(category);
@@ -798,28 +798,39 @@ export function startApp(): void {
     row.draggable = true;
     row.dataset.testid = `sfx-row-${sound.id}`;
     const label = document.createElement("span");
+    label.className = "sfx-name";
     label.textContent = sound.name;
+    const actions = document.createElement("div");
+    actions.className = "sfx-row-actions";
     const preview = document.createElement("button");
     preview.type = "button";
+    preview.className = "sfx-icon-btn";
     preview.dataset.testid = `preview-sfx-${sound.id}`;
-    preview.textContent = previewingSoundId === sound.id ? "Stop" : "Play";
+    const playing = previewingSoundId === sound.id;
+    preview.textContent = playing ? "■" : "▶";
+    preview.title = playing ? "Stop" : "Play";
+    preview.setAttribute("aria-label", playing ? `Stop ${sound.name}` : `Play ${sound.name}`);
     preview.addEventListener("click", () => togglePreview(sound.id, sound.src));
     const add = document.createElement("button");
     add.type = "button";
-    add.textContent = "Add";
+    add.className = "sfx-icon-btn";
+    add.textContent = "+";
+    add.title = "Add";
+    add.setAttribute("aria-label", `Add ${sound.name}`);
     add.dataset.testid = `add-sfx-${sound.id}`;
     add.addEventListener("click", () => addLibrarySound(sound));
-    row.append(label, preview, add);
+    actions.append(preview, add);
+    row.append(label, actions);
     if (sound.custom) {
       const more = document.createElement("button");
       more.type = "button";
-      more.className = "sfx-more";
+      more.className = "sfx-more sfx-icon-btn";
       more.textContent = "⋯";
       more.title = "Rename, move, or delete";
       more.setAttribute("aria-label", `Edit ${sound.name}`);
       more.dataset.testid = `edit-sfx-${sound.id}`;
       more.addEventListener("click", () => openCustomSoundEditor(sound.id));
-      row.append(more);
+      actions.append(more);
       let pressTimer = 0;
       row.addEventListener("pointerdown", () => {
         pressTimer = window.setTimeout(() => openCustomSoundEditor(sound.id), 550);
