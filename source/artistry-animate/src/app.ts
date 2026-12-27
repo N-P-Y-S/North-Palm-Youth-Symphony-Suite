@@ -12,6 +12,7 @@ import {
 import { hexToHsv, hsvToHex, paintColorWheel, pickWheelColor } from "./color-wheel";
 import { DrawingPad } from "./drawing";
 import { exportProjectFrame, exportProjectVideo } from "./export";
+import { clipAtTrackTime, nextTrackStop, trackNavStops } from "./timeline-nav";
 import { HistoryStack } from "./history";
 import { clamp, downloadBlob, formatTime, readFileAsDataUrl, uid } from "./ids";
 import {
@@ -1180,7 +1181,7 @@ export function startApp(): void {
 
   function renderStage(): void {
     fitStage();
-    renderProject(stage, project, stageTime(), selectedClipId, cameraMode);
+    renderProject(stage, project, stageTime(), selectedClipId, cameraMode, !playing);
     $("timeLabel").textContent = formatTime(time);
     $("btnPlayPause").textContent = playing ? "Pause" : "Play";
   }
@@ -1383,14 +1384,14 @@ export function startApp(): void {
   function jumpKeyframe(direction: -1 | 1): void {
     const hit = currentSelection();
     if (!hit) return;
-    const times = clipKeys(hit.track, hit.clip).map((key) => hit.clip.start + key.t).sort((a, b) => a - b);
-    if (times.length === 0) return;
-    if (direction < 0) {
-      const prev = [...times].reverse().find((value) => value < time - 1 / 48);
-      time = prev ?? times[0]!;
-    } else {
-      const next = times.find((value) => value > time + 1 / 48);
-      time = next ?? times[times.length - 1]!;
+    const stops = trackNavStops(hit.track);
+    const next = nextTrackStop(stops, time, direction);
+    if (next == null) return;
+    time = next;
+    const landed = clipAtTrackTime(hit.track, time);
+    if (landed) {
+      selectedClipId = landed.id;
+      selectedTrackId = hit.track.id;
     }
     renderAll();
   }
