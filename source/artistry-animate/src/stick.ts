@@ -359,14 +359,14 @@ function runPoseAsStick(spec: RunPoseSpec): PoseSpec {
     rightArm: spec.rightArm,
     leftLeg: spec.leftLeg,
     rightLeg: spec.rightLeg,
-    mouth: "Closed",
+    mouth: "none",
     eyes: "dot",
   };
 }
 
 export function createStickRunPoseSrc(kind: "ics" | "cycle" = "cycle"): string[] {
   const specs = kind === "ics" ? [RUN_STICK_POSES[0]!, RUN_STICK_POSES[2]!] : RUN_STICK_POSES;
-  return specs.map((spec) => poseComposite(runPoseAsStick(spec), 0, "Closed"));
+  return specs.map((spec) => poseComposite(runPoseAsStick(spec), 0, "none"));
 }
 
 export function findAsset(assets: Asset[], name: string): Asset {

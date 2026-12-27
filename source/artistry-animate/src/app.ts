@@ -682,21 +682,47 @@ export function startApp(): void {
       card.className = "sound-card";
       card.draggable = true;
       card.dataset.testid = `soundtrack-${item.name}`;
-      card.innerHTML = `<strong>${item.name}</strong><span class="hint">${item.duration.toFixed(1)}s · drag onto the timeline</span>`;
-      const row = document.createElement("div");
-      row.className = "row";
+      card.innerHTML = `<strong>${item.name}</strong>`;
+      if (item.kind === "voice") {
+        const save = document.createElement("button");
+        save.type = "button";
+        save.textContent = "Save";
+        save.dataset.testid = "save-soundtrack";
+        save.addEventListener("click", () => {
+          void saveSoundtrackFile(item);
+        });
+        card.append(save);
+      }
+      const hint = document.createElement("span");
+      hint.className = "hint";
+      hint.textContent = `${item.duration.toFixed(1)}s · drag onto the timeline`;
+      card.append(hint);
+      const previewRow = document.createElement("div");
+      previewRow.className = "row preview-row";
       const preview = document.createElement("button");
       preview.type = "button";
       preview.textContent = "Preview";
+      preview.dataset.testid = "preview-soundtrack";
       preview.addEventListener("click", () => playSrc(item.src));
+      previewRow.append(preview);
+      if (item.kind === "voice") {
+        const stop = document.createElement("button");
+        stop.type = "button";
+        stop.textContent = "Stop";
+        stop.dataset.testid = "stop-soundtrack";
+        stop.addEventListener("click", () => stopPreview());
+        previewRow.append(stop);
+      }
       const add = document.createElement("button");
       add.type = "button";
       add.className = "primary";
       add.textContent = "Add into animation";
       add.dataset.testid = "add-soundtrack";
       add.addEventListener("click", () => addSoundtrackClip(item));
-      row.append(preview, add);
-      card.append(row);
+      const row = document.createElement("div");
+      row.className = "row";
+      row.append(add);
+      card.append(previewRow, row);
       card.addEventListener("dragstart", (event) => {
         event.dataTransfer?.setData("text/soundtrack-id", item.id);
       });
@@ -705,9 +731,46 @@ export function startApp(): void {
   }
 
   function playSrc(src: string): void {
-    previewAudio?.pause();
+    stopPreview();
     previewAudio = new Audio(src);
+    previewAudio.currentTime = 0;
     void previewAudio.play();
+  }
+
+  function stopPreview(): void {
+    if (!previewAudio) return;
+    previewAudio.pause();
+    previewAudio.currentTime = 0;
+    previewAudio.removeAttribute("src");
+    previewAudio.load();
+    previewAudio = null;
+  }
+
+  function audioExtension(mime: string, src: string): string {
+    const type = mime.toLowerCase();
+    if (type.includes("webm")) return "webm";
+    if (type.includes("mp4") || type.includes("m4a") || type.includes("aac")) return "m4a";
+    if (type.includes("mpeg") || type.includes("mp3")) return "mp3";
+    if (type.includes("wav")) return "wav";
+    if (type.includes("ogg")) return "ogg";
+    const dataMatch = /^data:([^;,]+)/i.exec(src);
+    if (dataMatch) return audioExtension(dataMatch[1] ?? "", "");
+    return "webm";
+  }
+
+  function soundtrackFileName(name: string, ext: string): string {
+    const base = name.replace(/\.[a-z0-9]+$/i, "").replace(/[^\w\-]+/g, "_").replace(/^_+|_+$/g, "") || "voice";
+    return `${base}.${ext}`;
+  }
+
+  async function saveSoundtrackFile(item: SoundtrackItem): Promise<void> {
+    try {
+      const response = await fetch(item.src);
+      const blob = await response.blob();
+      downloadBlob(blob, soundtrackFileName(item.name, audioExtension(blob.type, item.src)));
+    } catch {
+      toast("Could not save that recording");
+    }
   }
 
   function addSfx(id: Clip["sfxId"], name: string, audioSrc?: string, audioDuration?: number, customSfxId?: string): void {

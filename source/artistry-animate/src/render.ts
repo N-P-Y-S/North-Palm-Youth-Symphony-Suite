@@ -3,6 +3,7 @@ import { cameraAtClip, defaultCamera } from "./keyframes";
 import { mouthIndexFor as pickMouthIndex } from "./lipsync";
 import { drawMouthInRegion } from "./mouth-layout";
 import { clipPoseTransform, runIsActive, runPoseIndex } from "./run";
+import { mouthlessRunPose } from "./run-mouth";
 import type { Asset, CameraState, Clip, MouthRig, Project, Track, Transform, TransitionKind } from "./types";
 import { TRANSITION_SEC } from "./types";
 
@@ -253,6 +254,7 @@ function overlayMouth(
   body: HTMLImageElement,
   time: number,
   project: Project,
+  region = rig.region,
 ): void {
   const index = mouthIndexFor(rig, project, time);
   const shape = rig.shapes[index] ?? rig.shapes[0];
@@ -262,10 +264,10 @@ function overlayMouth(
     ctx,
     mouth,
     {
-      x: rig.region.x - body.width / 2,
-      y: rig.region.y - body.height / 2,
-      w: rig.region.w,
-      h: rig.region.h,
+      x: region.x - body.width / 2,
+      y: region.y - body.height / 2,
+      w: region.w,
+      h: region.h,
     },
     shape,
   );
@@ -303,8 +305,13 @@ function drawRunPose(
   const base = getCachedImage(asset.mouthRig?.bodySrc ?? asset.src);
   const baseW = base?.naturalWidth || poseImg.naturalWidth;
   const baseH = base?.naturalHeight || poseImg.naturalHeight;
+  if (asset.mouthRig?.shapes.length && base) {
+    const prepared = mouthlessRunPose(poseImg, base, asset.mouthRig.region);
+    ctx.drawImage(prepared.canvas, -baseW / 2, -baseH / 2);
+    overlayMouth(ctx, asset.mouthRig, base, time, project, prepared.region);
+    return true;
+  }
   drawFittedImage(ctx, poseImg, baseW, baseH);
-  if (asset.mouthRig?.shapes.length && base) overlayMouth(ctx, asset.mouthRig, base, time, project);
   return true;
 }
 

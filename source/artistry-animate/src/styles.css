@@ -735,7 +735,29 @@ html[data-theme="dark"] .stage-frame { background: #0d1620; }
   font-size: 14px;
 }
 .panel label, .modal-card label, .studio-tools label { flex-direction: column; align-items: stretch; }
-.check, .choice { flex-direction: row; align-items: center; }
+label.check,
+label.choice,
+.panel label.check,
+.panel label.choice,
+.modal-card label.check,
+.modal-card label.choice,
+.studio-tools label.check,
+.studio-tools label.choice {
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  text-align: left;
+  cursor: pointer;
+  min-height: 44px;
+}
+label.check input[type="checkbox"],
+label.choice input[type="checkbox"],
+label.choice input[type="radio"] {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+}
 input[type="text"], input[type="number"], select {
   width: 100%;
   border: 1px solid var(--line);
@@ -757,7 +779,8 @@ input[type="text"], input[type="number"], select {
 }
 .sound-card { grid-template-columns: 1fr; touch-action: pan-y; }
 .sound-card .row { display: grid; grid-template-columns: 1fr; gap: 6px; }
-.sound-card button { width: 100%; }
+.sound-card .preview-row { grid-template-columns: 1fr 1fr; }
+.sound-card button { width: 100%; min-height: 44px; }
 .meter {
   height: 12px;
   background: #e6edf5;
@@ -1150,7 +1173,7 @@ html[data-theme="dark"] .mouth-thumb { background: #1d2c3b; }
 .run-speed-row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
 .run-speed-row button { min-height: 40px; padding: 6px 4px; font-size: 13px; }
 .run-speed-row button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
-.run-bounce { margin: 0; }
+.run-bounce { margin: 0; width: 100%; }
 .run-hint { margin: 0; }
 .run-pose-banner {
   margin: 0;
