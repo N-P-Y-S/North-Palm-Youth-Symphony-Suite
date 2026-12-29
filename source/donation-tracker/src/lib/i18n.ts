@@ -96,6 +96,18 @@ const en = {
   loadedDonation: "Donation loaded into the tracker.",
   refreshing: "Refreshing…",
   syncedCount: "donations",
+  editingSaved: "You are editing a donation that is already saved.",
+  saveChoiceTitle: "This donation is already saved",
+  saveChoiceBody: "Do you want to update the existing entry, or save this as a new donation?",
+  updateExisting: "Update existing",
+  saveAsNew: "Save as new",
+  cancel: "Cancel",
+  updatedSheets: "Donation updated in Google Sheets.",
+  updateNotReadyTitle: "Updating is not switched on yet",
+  updateNotReadyBody: "The Google Sheet cannot update an existing donation until the script is updated. Nothing was changed. You can cancel, or save this as a new donation.",
+  updateNotFound: "Could not find this donation in the sheet, so nothing was changed. Open Folders, refresh, and load it again, or save it as a new donation.",
+  updateAmbiguous: "More than one sheet row looks like this donation, so nothing was changed. Please check the Google Sheet before saving again.",
+  updateNeedMatch: "This saved donation is missing details needed to update it safely, so nothing was changed.",
 };
 
 const es: typeof en = {
@@ -194,6 +206,18 @@ const es: typeof en = {
   loadedDonation: "Donación cargada en el registro.",
   refreshing: "Actualizando…",
   syncedCount: "donaciones",
+  editingSaved: "Está editando una donación que ya está guardada.",
+  saveChoiceTitle: "Esta donación ya está guardada",
+  saveChoiceBody: "¿Desea actualizar el registro existente o guardarla como una donación nueva?",
+  updateExisting: "Actualizar existente",
+  saveAsNew: "Guardar como nueva",
+  cancel: "Cancelar",
+  updatedSheets: "Donación actualizada en Google Sheets.",
+  updateNotReadyTitle: "La actualización aún no está activada",
+  updateNotReadyBody: "La hoja de Google no puede actualizar una donación existente hasta que se actualice el script. No se cambió nada. Puede cancelar o guardarla como una donación nueva.",
+  updateNotFound: "No se encontró esta donación en la hoja, así que no se cambió nada. Abra Carpetas, actualice y cárguela de nuevo, o guárdela como una donación nueva.",
+  updateAmbiguous: "Más de una fila de la hoja coincide con esta donación, así que no se cambió nada. Revise la hoja de Google antes de guardar otra vez.",
+  updateNeedMatch: "A esta donación guardada le faltan datos para actualizarla con seguridad, así que no se cambió nada.",
 };
 
 export type MessageKey = keyof typeof en;

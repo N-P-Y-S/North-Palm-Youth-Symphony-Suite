@@ -26,8 +26,10 @@ If you ever need to redeploy the script:
 
 1. Use the Google Sheet named `NPYS GROK BOT OFFICE ADMINISTRATOR` with a tab named `Donation Tracker`.
 2. Open Extensions → Apps Script and paste `google-apps-script/Code.gs`.
-3. Deploy as a web app (Execute as: Me, Access: Anyone).
-4. Paste the new `/exec` URL into Settings and tap **Save & Test Connection**.
+3. Deploy as a web app (Execute as: Me, Access: Anyone). If a web app is already deployed, use **Manage deployments → Edit → New version** so the same `/exec` URL keeps working.
+4. Paste the `/exec` URL into Settings and tap **Save & Test Connection**.
+
+The current script can update an existing donation row. Until that version is deployed, Save still adds new rows, and choosing **Update existing** will not write a duplicate.
 
 ## Build
 

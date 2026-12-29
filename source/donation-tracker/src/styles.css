@@ -449,6 +449,66 @@ a.icon-btn {
   color: #1155cc;
 }
 
+/* Preview-only colors. The copied email HTML keeps its normal dark text. */
+[data-theme="dark"] .email-preview,
+[data-theme="dark"] .email-preview div,
+[data-theme="dark"] .email-preview p {
+  color: #f7f4ec !important;
+}
+
+[data-theme="dark"] .email-preview a {
+  color: #9fd0ff !important;
+}
+
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(8, 21, 37, 0.55);
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  z-index: 50;
+}
+
+.dialog {
+  width: min(420px, 100%);
+  background: var(--card);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 18px 16px 16px;
+  box-shadow: var(--shadow);
+}
+
+.dialog h2 {
+  font-family: Cinzel, "Times New Roman", serif;
+  font-size: 1.05rem;
+  letter-spacing: 0.04em;
+  color: var(--royal-deep);
+  margin: 0 0 10px;
+}
+
+[data-theme="dark"] .dialog h2 {
+  color: #e8d48b;
+}
+
+.dialog p {
+  margin: 0 0 16px;
+  color: var(--ink);
+  line-height: 1.45;
+}
+
+.dialog-actions {
+  display: grid;
+  gap: 8px;
+}
+
+.dialog-actions .primary-btn,
+.dialog-actions .secondary-btn,
+.dialog-actions .ghost-btn {
+  width: 100%;
+}
+
 .save-wrap {
   margin-top: 8px;
   padding-bottom: 8px;
