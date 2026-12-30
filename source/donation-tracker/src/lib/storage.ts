@@ -62,3 +62,18 @@ export function saveLocalDonation(record: DonationRecord) {
   existing.unshift({ ...record, local: true });
   localStorage.setItem(KEYS.local, JSON.stringify(existing));
 }
+
+export function updateLocalDonation(timestamp: string, record: DonationRecord) {
+  const wanted = timestamp.trim();
+  const current = loadLocalDonations();
+  let found = false;
+  const next = current.map((d) => {
+    if (!found && wanted && String(d.timestamp || "").trim() === wanted) {
+      found = true;
+      return { ...record, id: d.id, timestamp: d.timestamp, local: true };
+    }
+    return d;
+  });
+  if (!found) next.unshift({ ...record, local: true });
+  localStorage.setItem(KEYS.local, JSON.stringify(next));
+}

@@ -1,120 +1,206 @@
 /**
- * NPYS Donation Tracker — Google Apps Script Web App
+ * NPYS Donation Tracker - Google Apps Script backend
+ * Bound to the Google Sheet "NPYS GROK BOT OFFICE ADMINISTRATOR".
+ * Tab: Donation Tracker (falls back to the first tab).
+ * Columns A-I:
+ * Timestamp | Date | Donor Name | Address | Phone | Email | Amount | Payment Type | Description
  *
- * Setup:
- * 1. Use the Google Sheet named: NPYS GROK BOT OFFICE ADMINISTRATOR
- *    The donations tab should be named: Donation Tracker
- * 2. Extensions → Apps Script, paste this file, save.
- * 3. Deploy → New deployment → Web app
- *    - Execute as: Me
- *    - Who has access: Anyone
- * 4. Copy the /exec URL into the NPYS Donation Tracker Settings screen.
+ * Older copies of the app POST the donation fields with no action and still append a new row.
+ * Newer copies can POST action=update to overwrite one existing row. Updates never guess:
+ * the original timestamp plus the original donor details must match exactly one row.
  */
 
-const SHEET_TITLE = "NPYS GROK BOT OFFICE ADMINISTRATOR";
-const HEADERS = [
-  "id",
-  "timestamp",
-  "date",
-  "donorName",
-  "address",
-  "phone",
-  "email",
-  "amount",
-  "paymentType",
-  "description",
-];
+var COLUMNS = 9;
+var TAB_NAME = "Donation Tracker";
 
 function getSheet_() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const sheet = ss.getSheetByName("Donation Tracker") || ss.getSheets()[0];
-  if (sheet.getLastRow() === 0) {
-    sheet.appendRow(HEADERS);
-  } else {
-    const first = sheet.getRange(1, 1, 1, HEADERS.length).getValues()[0];
-    if (String(first[0]).toLowerCase() !== "id") {
-      sheet.insertRowBefore(1);
-      sheet.getRange(1, 1, 1, HEADERS.length).setValues([HEADERS]);
-    }
-  }
-  return sheet;
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  return ss.getSheetByName(TAB_NAME) || ss.getSheets()[0];
 }
 
 function json_(obj) {
-  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(
-    ContentService.MimeType.JSON,
-  );
+  return ContentService.createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
 }
 
-function formatDate_(value) {
-  if (!value) return "";
-  if (Object.prototype.toString.call(value) === "[object Date]" && !isNaN(value)) {
-    const m = String(value.getMonth() + 1).padStart(2, "0");
-    const d = String(value.getDate()).padStart(2, "0");
-    return m + "/" + d + "/" + value.getFullYear();
-  }
+function toText_(value) {
+  if (value === null || value === undefined) return '';
+  if (Object.prototype.toString.call(value) === '[object Date]') return value.toISOString();
   return String(value);
 }
 
-function doGet() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const sheet = getSheet_();
-  const values = sheet.getDataRange().getValues();
-  const donations = [];
-  for (let i = 1; i < values.length; i++) {
-    const row = values[i];
-    if (!row[0] && !row[3]) continue;
-    donations.push({
-      id: String(row[0] || i),
-      timestamp: row[1] ? new Date(row[1]).toISOString() : "",
-      date: formatDate_(row[2]),
-      donorName: String(row[3] || ""),
-      address: String(row[4] || ""),
-      phone: String(row[5] || ""),
-      email: String(row[6] || ""),
-      amount: String(row[7] || ""),
-      paymentType: String(row[8] || ""),
-      description: String(row[9] || ""),
-    });
-  }
-  donations.sort(function (a, b) {
-    return String(b.timestamp || b.date).localeCompare(String(a.timestamp || a.date));
-  });
-  return json_({
-    ok: true,
-    name: SHEET_TITLE,
-    sheetTitle: ss.getName() || SHEET_TITLE,
-    tabName: sheet.getName(),
-    donations: donations,
-  });
+function trim_(value) {
+  return String(value === null || value === undefined ? '' : value).trim();
 }
 
+function normalizeAmount_(value) {
+  var raw = trim_(value).replace(/[$,\s]/g, '');
+  if (!raw) return '';
+  var n = Number(raw);
+  if (!isFinite(n)) return raw;
+  return n.toFixed(2);
+}
+
+function donationFromRow_(rowNumber, r) {
+  return {
+    id: rowNumber,
+    timestamp: toText_(r[0]),
+    date: r[1],
+    donorName: r[2],
+    address: r[3],
+    phone: r[4],
+    email: r[5],
+    amount: r[6],
+    paymentType: r[7],
+    description: r[8]
+  };
+}
+
+function readDonationRows_(sheet) {
+  var lastRow = sheet.getLastRow();
+  var donations = [];
+  if (lastRow > 1) {
+    var rows = sheet.getRange(2, 1, lastRow - 1, COLUMNS).getDisplayValues();
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i];
+      var empty = r.every(function (c) { return c === ''; });
+      if (empty) continue;
+      donations.push(donationFromRow_(i + 2, r));
+    }
+  }
+  return donations;
+}
+
+function rowMatches_(row, match) {
+  if (trim_(row.timestamp) !== trim_(match.timestamp)) return false;
+  if (trim_(row.donorName) !== trim_(match.donorName)) return false;
+  if (trim_(row.date) !== trim_(match.date)) return false;
+  if (normalizeAmount_(row.amount) !== normalizeAmount_(match.amount)) return false;
+  return true;
+}
+
+function findUniqueMatch_(sheet, match) {
+  var timestamp = trim_(match && match.timestamp);
+  var donorName = trim_(match && match.donorName);
+  var date = trim_(match && match.date);
+  var amount = trim_(match && match.amount);
+  if (!timestamp || !donorName || !date || !amount) {
+    return { ok: false, code: 'missing_match', error: 'The original donation details are incomplete, so the sheet was not changed.' };
+  }
+  var rows = readDonationRows_(sheet);
+  var hits = [];
+  for (var i = 0; i < rows.length; i++) {
+    if (rowMatches_(rows[i], match)) hits.push(rows[i]);
+  }
+  if (hits.length === 1) return { ok: true, row: hits[0].id, donation: hits[0] };
+  if (hits.length === 0) {
+    return { ok: false, code: 'not_found', error: 'Could not find this donation in the sheet, so nothing was changed.' };
+  }
+  return { ok: false, code: 'ambiguous', error: 'More than one sheet row matches this donation, so nothing was changed.' };
+}
+
+function donationValues_(data, timestamp) {
+  return [
+    timestamp,
+    data.date || '',
+    data.donorName || '',
+    data.address || '',
+    data.phone || '',
+    data.email || '',
+    data.amount || '',
+    data.paymentType || '',
+    data.description || ''
+  ];
+}
+
+function appendDonation_(sheet, data) {
+  var timestamp = new Date().toISOString();
+  sheet.appendRow(donationValues_(data, timestamp));
+  SpreadsheetApp.flush();
+  return { ok: true, row: sheet.getLastRow(), timestamp: timestamp, supportsUpdate: true };
+}
+
+function updateDonation_(sheet, data) {
+  var found = findUniqueMatch_(sheet, {
+    timestamp: data.matchTimestamp,
+    donorName: data.matchDonorName,
+    date: data.matchDate,
+    amount: data.matchAmount
+  });
+  if (!found.ok) return found;
+  var row = found.row;
+  var timestamp = found.donation.timestamp;
+  // Columns B-I only: keep the original timestamp and leave any extra columns untouched.
+  sheet.getRange(row, 2, 1, COLUMNS - 1).setValues([[
+    data.date || '',
+    data.donorName || '',
+    data.address || '',
+    data.phone || '',
+    data.email || '',
+    data.amount || '',
+    data.paymentType || '',
+    data.description || ''
+  ]]);
+  SpreadsheetApp.flush();
+  return {
+    ok: true,
+    updated: true,
+    row: row,
+    timestamp: timestamp,
+    supportsUpdate: true
+  };
+}
+
+function parsePostData_(e) {
+  var data = {};
+  if (e && e.postData && e.postData.contents) {
+    data = JSON.parse(e.postData.contents);
+  } else if (e && e.parameter) {
+    data = e.parameter;
+  }
+  return data || {};
+}
+
+// SAVE a donation. The app sends JSON as text/plain to avoid CORS preflight.
+// No action (older app) or action=save appends. action=update overwrites one matching row.
 function doPost(e) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000); // keeps two saves at the same moment from overwriting each other
   try {
-    const data = JSON.parse(e.postData.contents);
-    const sheet = getSheet_();
-    const id = Utilities.getUuid();
-    const timestamp = new Date();
-    sheet.appendRow([
-      id,
-      timestamp,
-      data.date || "",
-      data.donorName || "",
-      data.address || "",
-      data.phone || "",
-      data.email || "",
-      data.amount || "",
-      data.paymentType || "",
-      data.description || "",
-    ]);
+    var data = parsePostData_(e);
+    var sheet = getSheet_();
+    var action = trim_(data.action).toLowerCase();
+    if (!action || action === 'save' || action === 'append') {
+      return json_(appendDonation_(sheet, data));
+    }
+    if (action === 'update') {
+      return json_(updateDonation_(sheet, data));
+    }
+    return json_({ ok: false, code: 'unknown_action', error: 'Unknown save action. The sheet was not changed.' });
+  } catch (err) {
+    return json_({ ok: false, error: String(err && err.message ? err.message : err) });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// LOAD donations, most recent first. Add ?limit=20 to get only the newest 20.
+function doGet(e) {
+  try {
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var sheet = getSheet_();
+    var donations = readDonationRows_(sheet);
+    donations.reverse(); // most recent donations first
+    var limit = e && e.parameter && parseInt(e.parameter.limit, 10);
+    if (limit > 0) donations = donations.slice(0, limit);
     return json_({
       ok: true,
-      id: id,
-      name: SHEET_TITLE,
-      sheetTitle: SpreadsheetApp.getActiveSpreadsheet().getName() || SHEET_TITLE,
+      sheetTitle: ss.getName(),
       tabName: sheet.getName(),
+      supportsUpdate: true,
+      donations: donations
     });
   } catch (err) {
-    return json_({ ok: false, error: String(err) });
+    return json_({ ok: false, error: String(err && err.message ? err.message : err) });
   }
 }

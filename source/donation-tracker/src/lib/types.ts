@@ -28,6 +28,20 @@ export interface DonationRecord {
   local?: boolean;
 }
 
+/** Identity of a donation already saved to the sheet or this device. */
+export interface SavedDonationRef {
+  timestamp: string;
+  donorName: string;
+  date: string;
+  amount: string;
+  address: string;
+  phone: string;
+  email: string;
+  paymentType: string;
+  description: string;
+  local?: boolean;
+}
+
 export interface GeneratedLetters {
   pdfBlob: Blob;
   docxBlob: Blob;

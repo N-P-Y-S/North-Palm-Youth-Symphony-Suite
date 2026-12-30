@@ -15,8 +15,10 @@ import {
   saveTheme,
 } from "./lib/storage";
 import { playClick, preloadSounds, setSoundEnabled } from "./lib/sounds";
-import type { DonationForm, Lang, Screen, Theme } from "./lib/types";
-import { EMPTY_FORM } from "./lib/types";
+import { recordToSavedRef } from "./lib/sheets";
+import type { DonationForm, Lang, PaymentType, SavedDonationRef, Screen, Theme } from "./lib/types";
+import { EMPTY_FORM, PAYMENT_TYPES } from "./lib/types";
+import { toISODate } from "./lib/format";
 
 export interface ToastItem {
   id: number;
@@ -32,6 +34,7 @@ export default function App() {
   const [sheetUrl, setSheetUrl] = useState<string>(() => loadSheetUrl());
   const [screen, setScreen] = useState<Screen>("home");
   const [form, setForm] = useState<DonationForm>(() => EMPTY_FORM());
+  const [editing, setEditing] = useState<SavedDonationRef | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   useEffect(() => {
@@ -82,6 +85,8 @@ export default function App() {
       {screen === "tracker" && (
         <TrackerScreen
           {...shared}
+          editing={editing}
+          setEditing={setEditing}
           onBack={() => go("home")}
           onNeedSettings={() => go("settings")}
         />
@@ -92,8 +97,21 @@ export default function App() {
           sheetUrl={sheetUrl}
           onBack={() => go("home")}
           onOpenSettings={() => go("settings")}
-          onLoadDonation={(nextForm) => {
-            setForm(nextForm);
+          onLoadDonation={(record) => {
+            const payment = PAYMENT_TYPES.includes(record.paymentType as PaymentType)
+              ? (record.paymentType as PaymentType)
+              : "Other";
+            setForm({
+              donorName: record.donorName,
+              address: record.address,
+              phone: record.phone,
+              email: record.email,
+              date: toISODate(record.date) || record.date,
+              amount: record.amount,
+              paymentType: payment,
+              description: record.description,
+            });
+            setEditing(recordToSavedRef(record));
             go("tracker");
             toast(t(lang, "loadedDonation"));
           }}

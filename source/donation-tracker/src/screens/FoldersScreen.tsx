@@ -1,17 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
-import { formatCurrency, toISODate } from "../lib/format";
+import { formatCurrency } from "../lib/format";
 import { t } from "../lib/i18n";
 import { fetchDonations, isAcceptedSheetResponse, sortNewest } from "../lib/sheets";
 import { loadLocalDonations } from "../lib/storage";
-import type { DonationForm, DonationRecord, Lang, PaymentType } from "../lib/types";
-import { PAYMENT_TYPES } from "../lib/types";
+import type { DonationRecord, Lang } from "../lib/types";
 
 interface Props {
   lang: Lang;
   sheetUrl: string;
   onBack: () => void;
   onOpenSettings: () => void;
-  onLoadDonation: (form: DonationForm) => void;
+  onLoadDonation: (record: DonationRecord) => void;
   toast: (message: string) => void;
 }
 
@@ -43,7 +42,7 @@ export default function FoldersScreen({
       if (!isAcceptedSheetResponse(data) || !Array.isArray(data.donations)) {
         throw new Error("bad payload");
       }
-      const remote = data.donations.map((d) => ({ ...d, local: false }));
+      const remote = data.donations.map((d) => ({ ...d, id: String(d.id), local: false }));
       setDonations(sortNewest(remote));
       setUsedLocalFallback(false);
     } catch (err) {
@@ -73,19 +72,7 @@ export default function FoldersScreen({
   }, [donations, query]);
 
   const loadIntoTracker = (d: DonationRecord) => {
-    const payment = PAYMENT_TYPES.includes(d.paymentType as PaymentType)
-      ? (d.paymentType as PaymentType)
-      : "Other";
-    onLoadDonation({
-      donorName: d.donorName,
-      address: d.address,
-      phone: d.phone,
-      email: d.email,
-      date: toISODate(d.date) || d.date,
-      amount: d.amount,
-      paymentType: payment,
-      description: d.description,
-    });
+    onLoadDonation(d);
   };
 
   return (

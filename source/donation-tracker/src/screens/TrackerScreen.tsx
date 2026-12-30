@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { EMAIL_SUBJECT, copyRich, copyText, emailHtml, emailPlain } from "../lib/email";
 import { downloadBlob, shareBlob } from "../lib/files";
 import { formatCurrency, maskAmountInput } from "../lib/format";
@@ -6,10 +6,19 @@ import { t } from "../lib/i18n";
 import { letterFileBase } from "../lib/letterText";
 import { generateDocxLetter } from "../lib/docxLetter";
 import { generatePdfLetter } from "../lib/pdfLetter";
-import { formToRecord, postDonation } from "../lib/sheets";
+import {
+  backendSupportsUpdate,
+  fetchDonations,
+  findSavedDonation,
+  formToRecord,
+  formToSavedRef,
+  matchFromRecord,
+  postDonation,
+  updateDonation,
+} from "../lib/sheets";
 import { playClick, playSave } from "../lib/sounds";
-import { saveLocalDonation } from "../lib/storage";
-import type { DonationForm, GeneratedLetters, Lang, PaymentType } from "../lib/types";
+import { saveLocalDonation, updateLocalDonation } from "../lib/storage";
+import type { DonationForm, GeneratedLetters, Lang, PaymentType, SavedDonationRef } from "../lib/types";
 import { PAYMENT_TYPES } from "../lib/types";
 
 interface Props {
@@ -17,16 +26,22 @@ interface Props {
   sheetUrl: string;
   form: DonationForm;
   setForm: (form: DonationForm) => void;
+  editing: SavedDonationRef | null;
+  setEditing: (editing: SavedDonationRef | null) => void;
   toast: (message: string, actionLabel?: string, onAction?: () => void) => void;
   onBack: () => void;
   onNeedSettings: () => void;
 }
+
+type DialogKind = "choice" | "update-unavailable" | null;
 
 export default function TrackerScreen({
   lang,
   sheetUrl,
   form,
   setForm,
+  editing,
+  setEditing,
   toast,
   onBack,
   onNeedSettings,
@@ -35,6 +50,8 @@ export default function TrackerScreen({
   const [busySave, setBusySave] = useState(false);
   const [letters, setLetters] = useState<GeneratedLetters | null>(null);
   const [copied, setCopied] = useState<"subject" | "body" | null>(null);
+  const [dialog, setDialog] = useState<DialogKind>(null);
+  const saveLock = useRef(false);
 
   const update = (patch: Partial<DonationForm>) => setForm({ ...form, ...patch });
 
@@ -118,28 +135,107 @@ export default function TrackerScreen({
     }
   };
 
+  const rememberSaved = async (timestampHint?: string, rowHint?: number) => {
+    let timestamp = String(timestampHint || "").trim();
+    if (!timestamp && sheetUrl) {
+      try {
+        const data = await fetchDonations(sheetUrl);
+        const donations = Array.isArray(data.donations) ? data.donations : [];
+        const byFields = findSavedDonation(donations, form, timestampHint);
+        if (byFields?.timestamp) {
+          timestamp = byFields.timestamp;
+        } else if (rowHint) {
+          const byRow = donations.filter((d) => Number(d.id) === Number(rowHint));
+          if (byRow.length === 1) timestamp = String(byRow[0].timestamp || "").trim();
+        }
+      } catch (err) {
+        console.error(err);
+      }
+    }
+    if (timestamp) setEditing(formToSavedRef(form, timestamp));
+  };
+
+  const finishSave = () => {
+    saveLock.current = false;
+    setBusySave(false);
+  };
+
+  const saveNew = async () => {
+    const record = formToRecord(form);
+    saveLocalDonation(record);
+    try {
+      if (!sheetUrl) {
+        toast(t(lang, "linkSheetPrompt"), t(lang, "openSettings"), onNeedSettings);
+        setEditing(formToSavedRef(form, record.timestamp, true));
+        return;
+      }
+      const result = await postDonation(sheetUrl, form);
+      await rememberSaved(result.timestamp, result.row);
+      toast(t(lang, "savedSheets"));
+    } catch (err) {
+      console.error(err);
+      setEditing(formToSavedRef(form, record.timestamp, true));
+      toast(t(lang, "networkSaveFail"));
+    }
+  };
+
+  const saveUpdate = async () => {
+    if (!editing) return;
+    const match = matchFromRecord(editing);
+    if (!match.timestamp || !match.donorName || !match.date || !match.amount) {
+      toast(t(lang, "updateNeedMatch"));
+      return;
+    }
+    try {
+      if (!sheetUrl) {
+        toast(t(lang, "linkSheetPrompt"), t(lang, "openSettings"), onNeedSettings);
+        return;
+      }
+      const canUpdate = await backendSupportsUpdate(sheetUrl);
+      if (!canUpdate) {
+        setDialog("update-unavailable");
+        return;
+      }
+      const result = await updateDonation(sheetUrl, form, match);
+      const timestamp = String(result.timestamp || match.timestamp).trim();
+      updateLocalDonation(timestamp, formToRecord(form, timestamp));
+      setEditing(formToSavedRef(form, timestamp));
+      toast(t(lang, "updatedSheets"));
+    } catch (err) {
+      console.error(err);
+      const code = err && typeof err === "object" && "code" in err ? String((err as { code?: string }).code || "") : "";
+      if (code === "not_found") toast(t(lang, "updateNotFound"));
+      else if (code === "ambiguous") toast(t(lang, "updateAmbiguous"));
+      else if (code === "missing_match") toast(t(lang, "updateNeedMatch"));
+      else toast(t(lang, "networkSaveFail"));
+    }
+  };
+
+  const runSave = async (mode: "new" | "update") => {
+    if (saveLock.current) return;
+    saveLock.current = true;
+    setBusySave(true);
+    setDialog(null);
+    try {
+      if (mode === "update") await saveUpdate();
+      else await saveNew();
+    } finally {
+      finishSave();
+    }
+  };
+
   const save = async () => {
     playSave();
     if (!form.donorName.trim() || !form.amount.trim()) {
       toast(t(lang, "saveNeedFields"));
       return;
     }
-    setBusySave(true);
-    const record = formToRecord(form);
-    saveLocalDonation(record);
-    try {
-      if (!sheetUrl) {
-        toast(t(lang, "linkSheetPrompt"), t(lang, "openSettings"), onNeedSettings);
-        return;
-      }
-      await postDonation(sheetUrl, form);
-      toast(t(lang, "savedSheets"));
-    } catch (err) {
-      console.error(err);
-      toast(t(lang, "networkSaveFail"));
-    } finally {
-      setBusySave(false);
+    if (saveLock.current || busySave) return;
+    if (editing) {
+      setDialog("choice");
+      return;
     }
+    await runSave("new");
   };
 
   return (
@@ -152,6 +248,11 @@ export default function TrackerScreen({
       </div>
 
       <div className="stack">
+        {editing && (
+          <div className="banner" data-testid="editing-banner">
+            {t(lang, "editingSaved")}
+          </div>
+        )}
         <section className="card">
           <h2>{t(lang, "donorInfo")}</h2>
           <div className="field">
@@ -357,6 +458,73 @@ export default function TrackerScreen({
           </button>
         </div>
       </div>
+
+      {dialog && (
+        <div className="dialog-backdrop" data-testid="save-dialog">
+          <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="save-dialog-title">
+            {dialog === "choice" ? (
+              <>
+                <h2 id="save-dialog-title">{t(lang, "saveChoiceTitle")}</h2>
+                <p>{t(lang, "saveChoiceBody")}</p>
+                <div className="dialog-actions">
+                  <button
+                    className="primary-btn"
+                    type="button"
+                    data-testid="update-existing"
+                    disabled={busySave}
+                    onClick={() => void runSave("update")}
+                  >
+                    {t(lang, "updateExisting")}
+                  </button>
+                  <button
+                    className="secondary-btn"
+                    type="button"
+                    data-testid="save-as-new"
+                    disabled={busySave}
+                    onClick={() => void runSave("new")}
+                  >
+                    {t(lang, "saveAsNew")}
+                  </button>
+                  <button
+                    className="ghost-btn"
+                    type="button"
+                    data-testid="save-cancel"
+                    disabled={busySave}
+                    onClick={() => setDialog(null)}
+                  >
+                    {t(lang, "cancel")}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <h2 id="save-dialog-title">{t(lang, "updateNotReadyTitle")}</h2>
+                <p>{t(lang, "updateNotReadyBody")}</p>
+                <div className="dialog-actions">
+                  <button
+                    className="secondary-btn"
+                    type="button"
+                    data-testid="save-as-new"
+                    disabled={busySave}
+                    onClick={() => void runSave("new")}
+                  >
+                    {t(lang, "saveAsNew")}
+                  </button>
+                  <button
+                    className="ghost-btn"
+                    type="button"
+                    data-testid="save-cancel"
+                    disabled={busySave}
+                    onClick={() => setDialog(null)}
+                  >
+                    {t(lang, "cancel")}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
     </>
   );
 }
