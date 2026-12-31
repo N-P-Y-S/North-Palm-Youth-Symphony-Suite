@@ -21,8 +21,8 @@
         document.documentElement.dataset.theme = "dark";
       }
     </script>
-    <script type="module" crossorigin src="./assets/index-BjC3h-zw.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-DzRMtqd9.css">
+    <script type="module" crossorigin src="./assets/index-DFCDfgwJ.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-ZFDkx3Ot.css">
   </head>
   <body>
     <div id="homeScreen" class="home-screen" data-testid="home-screen">
@@ -307,6 +307,7 @@
           <strong>Timeline</strong>
           <button type="button" id="btnPrevKey" data-testid="prev-keyframe">◀ KF</button>
           <button type="button" id="btnNextKey" data-testid="next-keyframe">KF ▶</button>
+          <button type="button" id="btnAddKeyframe" data-testid="add-keyframe">Add Keyframe</button>
           <button type="button" id="btnEraseKeyframe" data-testid="erase-keyframe">Erase Keyframe</button>
           <button type="button" id="btnEraseClip" class="danger timeline-icon-btn" data-testid="erase-clip" title="Delete clip" aria-label="Delete clip">
             <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -350,7 +351,12 @@
           <div class="studio-head-actions">
             <button type="button" id="poseDone" class="run-btn pose-only hidden" data-testid="pose-done">Done</button>
             <button type="button" id="poseCancel" class="pose-only hidden" data-testid="pose-cancel">Cancel</button>
+            <button type="button" id="drawUndo" class="pose-hide" data-testid="draw-undo" disabled>Undo</button>
+            <button type="button" id="drawRedo" class="pose-hide" data-testid="draw-redo" disabled>Redo</button>
             <button type="button" id="newImage" class="pose-hide" data-testid="new-image">New Image</button>
+            <button type="button" id="copyStudioImage" class="pose-hide" data-testid="copy-studio-image">Copy Image</button>
+            <button type="button" id="pasteStudioImage" class="pose-hide" data-testid="paste-studio-image">Paste Image</button>
+            <input id="pasteStudioFile" type="file" accept="image/*" hidden data-testid="paste-studio-file" />
             <div class="menu-wrap pose-hide">
               <button type="button" id="btnStudioExport" data-testid="studio-export-btn">Export Image</button>
               <div id="studioExportMenu" class="file-menu hidden" data-testid="studio-export-menu">
@@ -382,9 +388,8 @@
               <button type="button" id="toolFill" class="pose-hide" data-testid="tool-fill">Fill / Bucket</button>
               <button type="button" id="toolMouth" class="pose-hide mouth-btn" data-testid="tool-mouth">Highlight Mouth</button>
             </div>
-            <div class="draw-tools studio-history">
-              <button type="button" id="drawUndo" data-testid="draw-undo" disabled>Undo</button>
-              <button type="button" id="drawRedo" data-testid="draw-redo" disabled>Redo</button>
+            <div class="draw-tools pose-hide">
+              <button type="button" id="removeStudioBackground" data-testid="remove-studio-background">Remove Background</button>
             </div>
             <p class="hint">Colors</p>
             <div id="swatches" class="swatches"></div>
@@ -439,6 +444,9 @@
                 <label>Scale
                   <input id="mouthScale" type="range" min="0.4" max="2" step="0.05" value="1" data-testid="mouth-scale" />
                 </label>
+                <label>Rotation
+                  <input id="mouthRotation" type="range" min="-180" max="180" step="1" value="0" data-testid="mouth-rotation" />
+                </label>
                 <div class="draw-tools">
                   <button type="button" id="mouthResetTransform" class="mouth-btn" data-testid="mouth-reset-transform">Reset</button>
                   <button type="button" id="mouthApplyAll" class="mouth-btn" data-testid="mouth-apply-all">Apply position to all mouths</button>
@@ -468,6 +476,28 @@
             <button type="button" id="addLibraryFolder" class="pose-hide" data-testid="add-library-folder">Add New Folder</button>
             <div id="studioLibrary" class="sfx-folders studio-library pose-hide" data-testid="studio-library"></div>
           </aside>
+        </div>
+      </div>
+    </div>
+
+    <div id="unsavedStudioModal" class="modal hidden" data-testid="unsaved-studio-modal">
+      <div class="modal-card">
+        <h1>Do you want to save your drawing?</h1>
+        <div class="modal-actions">
+          <button type="button" id="unsavedStudioSave" class="save-action" data-testid="unsaved-studio-save">Save</button>
+          <button type="button" id="unsavedStudioDiscard" data-testid="unsaved-studio-discard">Don't save</button>
+          <button type="button" id="unsavedStudioCancel" data-testid="unsaved-studio-cancel">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="studioNameConflictModal" class="modal hidden" data-testid="studio-name-conflict-modal">
+      <div class="modal-card">
+        <h1>You already have a drawing under this file name.</h1>
+        <p>Do you want to create a new file name or overwrite?</p>
+        <div class="modal-actions">
+          <button type="button" id="studioNameConflictRename" data-testid="studio-name-conflict-rename">Create a new file name</button>
+          <button type="button" id="studioNameConflictOverwrite" class="save-action" data-testid="studio-name-conflict-overwrite">Overwrite</button>
         </div>
       </div>
     </div>
@@ -664,6 +694,10 @@
             <p id="stickerCreditEmpty">Free stickers you import will be listed here with their license.</p>
             <ul id="stickerCreditList" class="sound-credit-list"></ul>
             <button type="button" id="copyStickerCredits" data-testid="copy-sticker-credits">Copy credit line for YouTube description</button>
+          </div>
+          <div class="sound-credits" data-testid="background-removal-credits">
+            <h2>Background removal</h2>
+            <p>Remove Background runs in the browser. When the model can load, it uses Google MediaPipe Selfie Segmenter under the Apache License 2.0. If that model cannot load, Artistry Animate uses a built-in color-key fallback. No paid service is required.</p>
           </div>
         </section>
         <div class="modal-actions">

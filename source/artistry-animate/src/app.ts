@@ -14,7 +14,9 @@ import {
   saveStickerLibrary,
 } from "./db";
 import { hexToHsv, hsvToHex, paintColorWheel, pickWheelColor } from "./color-wheel";
+import { removeImageBackground } from "./background-remove";
 import { DrawingPad } from "./drawing";
+import { snapThresholdSeconds, timelineDragDeltaSeconds, tracksCompatible } from "./timeline-drag";
 import { exportProjectFrame, exportProjectVideo } from "./export";
 import { clipAtTrackTime, nextTrackStop, trackNavStops } from "./timeline-nav";
 import { HistoryStack } from "./history";
@@ -271,6 +273,7 @@ export function startApp(): void {
     origDuration: 0,
     origOffset: 0,
     origKeyT: 0,
+    startCanvasX: 0,
     moved: false,
     historyPushed: false,
     seamClip: null as Clip | null,
@@ -636,6 +639,14 @@ export function startApp(): void {
     fillFolderSelect(select("saveFolder"), keepCustom ? current : fallback, kind);
   }
 
+  function studioHasUnsavedChanges(): boolean {
+    if (pad.layers.length > 0) return true;
+    if (savedArtRevision === null) return pad.artRevision > 1 || pad.mouthShapes.length > 0;
+    if (pad.artRevision !== savedArtRevision) return true;
+    const existing = editingAssetId ? project.assets.find((item) => item.id === editingAssetId) : undefined;
+    return Boolean(existing && input("saveName").value.trim() && input("saveName").value.trim() !== existing.name);
+  }
+
   function refreshLibrarySaveLight(): void {
     const saved = savedArtRevision !== null && savedArtRevision === pad.artRevision && Boolean(editingAssetId);
     $("librarySaveLight").classList.toggle("on", saved);
@@ -835,10 +846,23 @@ export function startApp(): void {
       $("dragGhost").classList.add("hidden");
       if (libraryDrag.active) {
         const frame = $("stageFrame").getBoundingClientRect();
+        const timelineRect = timeline.getBoundingClientRect();
         if (ev.clientX >= frame.left && ev.clientX <= frame.right && ev.clientY >= frame.top && ev.clientY <= frame.bottom) {
           const point = canvasPoint(stage, ev);
           const world = screenToWorld(project, time, point.x, point.y);
+          if (asset.kind === "sticker") {
+            const character = project.tracks.find((track) => track.kind === "character" && !track.locked);
+            if (character) selectedTrackId = character.id;
+          }
           placeAssetAt(asset, world.x, world.y);
+        } else if (
+          asset.kind === "sticker" &&
+          ev.clientX >= timelineRect.left &&
+          ev.clientX <= timelineRect.right &&
+          ev.clientY >= timelineRect.top &&
+          ev.clientY <= timelineRect.bottom
+        ) {
+          dropStickerOnTimeline(asset, ev);
         }
       }
       window.setTimeout(() => {
@@ -1036,7 +1060,22 @@ export function startApp(): void {
     return wrap;
   }
 
+  function capturePanelScroll(): { panel: number; timelineX: number; timelineY: number } {
+    return {
+      panel: $("leftPanel").scrollTop,
+      timelineX: $("timelineScroll").scrollLeft,
+      timelineY: $("timelineScroll").scrollTop,
+    };
+  }
+
+  function restorePanelScroll(saved: { panel: number; timelineX: number; timelineY: number }): void {
+    $("leftPanel").scrollTop = saved.panel;
+    $("timelineScroll").scrollLeft = saved.timelineX;
+    $("timelineScroll").scrollTop = saved.timelineY;
+  }
+
   function renderSfx(): void {
+    const saved = capturePanelScroll();
     const list = $("sfxList");
     releaseNameScrolls(list);
     list.innerHTML = "";
@@ -1084,6 +1123,7 @@ export function startApp(): void {
       list.append(folder);
     }
     refreshNameFades(list);
+    restorePanelScroll(saved);
   }
 
   function soundRow(sound: { id: string; name: string; src: string; duration: number; custom: boolean }): HTMLElement {
@@ -1278,13 +1318,17 @@ export function startApp(): void {
   }
 
   function renderStickers(): void {
+    const saved = capturePanelScroll();
     const empty = $("stickerEmpty");
     const list = $("stickerFolders");
     releaseNameScrolls(list);
     list.innerHTML = "";
     const total = BUILTIN_STICKERS.length + deviceStickers.length;
     empty.classList.toggle("hidden", total > 0);
-    if (total === 0) return;
+    if (total === 0) {
+      restorePanelScroll(saved);
+      return;
+    }
     for (const category of allStickerCategories()) {
       const stickers = stickersInCategory(category);
       if (category !== MY_STICKERS && stickers.length === 0 && !STICKER_CATEGORIES.some((item) => item.name === category)) continue;
@@ -1325,6 +1369,7 @@ export function startApp(): void {
       list.append(folder);
     }
     refreshNameFades(list);
+    restorePanelScroll(saved);
   }
 
   function renderStickerCredits(): void {
@@ -1506,11 +1551,18 @@ export function startApp(): void {
       });
       card.append(more);
       let pressTimer = 0;
+      let pressX = 0;
+      let pressY = 0;
       card.addEventListener("pointerdown", (event) => {
         if (event.target instanceof HTMLButtonElement) return;
+        pressX = event.clientX;
+        pressY = event.clientY;
         pressTimer = window.setTimeout(() => openStickerEditor(sticker.id), 550);
       });
       const clearPress = () => window.clearTimeout(pressTimer);
+      card.addEventListener("pointermove", (event) => {
+        if (Math.hypot(event.clientX - pressX, event.clientY - pressY) > 8) clearPress();
+      });
       card.addEventListener("pointerup", clearPress);
       card.addEventListener("pointerleave", clearPress);
       card.addEventListener("pointercancel", clearPress);
@@ -1537,6 +1589,7 @@ export function startApp(): void {
   }
 
   function renderSoundtrack(): void {
+    const saved = capturePanelScroll();
     const list = $("soundtrackList");
     list.innerHTML = "";
     if (project.soundtrack.length === 0) {
@@ -1544,6 +1597,7 @@ export function startApp(): void {
       empty.className = "hint";
       empty.textContent = "No soundtrack clips yet. Record a voice or upload audio.";
       list.append(empty);
+      restorePanelScroll(saved);
       return;
     }
     for (const item of project.soundtrack) {
@@ -1597,9 +1651,11 @@ export function startApp(): void {
       });
       list.append(card);
     }
+    restorePanelScroll(saved);
   }
 
   function playSrc(src: string): void {
+    const saved = capturePanelScroll();
     stopPreview();
     previewAudio = new Audio(src);
     previewAudio.currentTime = 0;
@@ -1608,6 +1664,8 @@ export function startApp(): void {
       if (view === "editor") renderSfx();
     });
     void previewAudio.play();
+    restorePanelScroll(saved);
+    requestAnimationFrame(() => restorePanelScroll(saved));
   }
 
   function togglePreview(id: string, src: string): void {
@@ -1734,6 +1792,26 @@ export function startApp(): void {
     markDirty();
     preloadProject(project, () => renderAll());
     renderAll();
+  }
+
+  function dropStickerOnTimeline(asset: Asset, event: PointerEvent): void {
+    const rect = timeline.getBoundingClientRect();
+    const x = ((event.clientX - rect.left) / Math.max(1, rect.width)) * timelineCssWidth;
+    const y = ((event.clientY - rect.top) / Math.max(1, rect.height)) * timelineCssHeight;
+    if (y < HEADER_H || inLabelColumn(x)) return;
+    const track = project.tracks[Math.floor((y - HEADER_H) / ROW_H)];
+    if (!track || track.kind !== "character") {
+      toast("Drop the sticker on a character track");
+      return;
+    }
+    if (track.locked) {
+      toast("Unlock the track to add clips");
+      return;
+    }
+    const at = clamp((x - LABEL_W) / pxPerSec, 0, duration());
+    selectedTrackId = track.id;
+    time = at;
+    placeAssetAt(asset);
   }
 
   function placeSelectedAsset(): void {
@@ -2064,6 +2142,48 @@ export function startApp(): void {
     ctx.lineTo(playX, 12);
     ctx.closePath();
     ctx.fill();
+    paintStickyLabels(ctx, colors, height);
+  }
+
+  function labelScrollX(): number {
+    return $("timelineScroll").scrollLeft;
+  }
+
+  function inLabelColumn(x: number): boolean {
+    const left = labelScrollX();
+    return x >= left && x < left + LABEL_W;
+  }
+
+  function paintStickyLabels(
+    ctx: CanvasRenderingContext2D,
+    colors: { bg: string; alt: string; header: string; label: string; ink: string },
+    height: number,
+  ): void {
+    const sx = labelScrollX();
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(sx, 0, LABEL_W, height);
+    ctx.clip();
+    ctx.fillStyle = colors.header;
+    ctx.fillRect(sx, 0, LABEL_W, HEADER_H);
+    project.tracks.forEach((track, index) => {
+      const y = HEADER_H + index * ROW_H;
+      ctx.fillStyle = index % 2 ? colors.alt : colors.bg;
+      ctx.fillRect(sx, y, LABEL_W, ROW_H);
+      ctx.save();
+      ctx.translate(sx, 0);
+      ctx.fillStyle = colors.label;
+      ctx.globalAlpha = track.locked ? 0.72 : 1;
+      drawPadlock(ctx, 6, y + 8, Boolean(track.locked), colors.label);
+      paintTrackLabel(ctx, track, y, colors);
+      ctx.globalAlpha = 1;
+      if (track.kind !== "camera") {
+        ctx.fillStyle = colors.ink;
+        ctx.fillText(trackMenuMark(track), LABEL_W - 22, y + 25);
+      }
+      ctx.restore();
+    });
+    ctx.restore();
   }
 
   function fitStage(): void {
@@ -2112,6 +2232,7 @@ export function startApp(): void {
 
   function renderAll(): void {
     if (view !== "editor") return;
+    const saved = capturePanelScroll();
     renderLibrary();
     renderStickers();
     renderStickerCredits();
@@ -2121,7 +2242,11 @@ export function startApp(): void {
     renderTimeline();
     renderStage();
     updateUndoButtons();
-    requestAnimationFrame(() => syncAllScrollSliders());
+    restorePanelScroll(saved);
+    requestAnimationFrame(() => {
+      restorePanelScroll(saved);
+      syncAllScrollSliders();
+    });
   }
 
   function stopLiveAudio(): void {
@@ -2179,12 +2304,14 @@ export function startApp(): void {
     const playX = LABEL_W + time * pxPerSec;
     const left = scroll.scrollLeft;
     const right = left + scroll.clientWidth;
-    if (playX < left + 48) scroll.scrollLeft = Math.max(0, playX - 80);
+    if (playX < left + LABEL_W + 48) scroll.scrollLeft = Math.max(0, playX - LABEL_W - 80);
     if (playX > right - 48) scroll.scrollLeft = playX - scroll.clientWidth + 80;
   }
 
   function play(): void {
     if (playing) return;
+    const saved = capturePanelScroll();
+    restorePanelScroll(saved);
     const end = duration();
     if (end <= 0) {
       time = 0;
@@ -2234,6 +2361,7 @@ export function startApp(): void {
     const index = Math.floor((y - HEADER_H) / ROW_H);
     const track = project.tracks[index] ?? null;
     if (!track) return { clip: null, track: null, edge: "", keyT: null };
+    if (inLabelColumn(x)) return { clip: null, track, edge: "", keyT: null };
     for (const clip of [...track.clips].reverse()) {
       const cx = LABEL_W + clip.start * pxPerSec;
       const cw = Math.max(16, clip.duration * pxPerSec);
@@ -2272,7 +2400,7 @@ export function startApp(): void {
   }
 
   function snapTime(value: number, ignoreClipId?: string): number {
-    const threshold = SNAP_PX / pxPerSec;
+    const threshold = snapThresholdSeconds(SNAP_PX, pxPerSec);
     let best = value;
     let bestDist = threshold;
     snapLine = null;
@@ -2297,6 +2425,48 @@ export function startApp(): void {
     pushHistory();
     hit.track.clips = hit.track.clips.filter((clip) => clip.id !== hit.clip.id);
     selectedClipId = null;
+    markDirty();
+    renderAll();
+  }
+
+  function autoScrollTimeline(clientX: number): void {
+    const scroll = $("timelineScroll");
+    const rect = scroll.getBoundingClientRect();
+    if (clientX > rect.right - 36) scroll.scrollLeft += 18;
+    else if (clientX < rect.left + LABEL_W + 12) scroll.scrollLeft = Math.max(0, scroll.scrollLeft - 18);
+  }
+
+  function moveClipToTrackUnderPointer(hit: { track: Track; clip: Clip }, event: PointerEvent): void {
+    const { y } = canvasXY(event);
+    if (y < HEADER_H) return;
+    const dest = project.tracks[Math.floor((y - HEADER_H) / ROW_H)];
+    if (!dest || dest.id === hit.track.id || dest.locked) return;
+    if (!tracksCompatible(hit.track.kind, dest.kind)) return;
+    hit.track.clips = hit.track.clips.filter((clip) => clip.id !== hit.clip.id);
+    dest.clips.push(hit.clip);
+    selectedTrackId = dest.id;
+  }
+
+  function addKeyframeAtPlayhead(): void {
+    const hit = currentSelection();
+    if (!hit) {
+      toast("Select a clip first");
+      return;
+    }
+    if (hit.track.locked) {
+      toast("Unlock the track to add a keyframe");
+      return;
+    }
+    if (time < hit.clip.start || time > hit.clip.start + hit.clip.duration) {
+      toast("Move the playhead onto the selected clip");
+      return;
+    }
+    pushHistory();
+    if (hit.track.kind === "camera") {
+      upsertCameraKeyframe(hit.clip, time, cameraAtClip(hit.clip, time), "snap");
+    } else {
+      upsertTransformKeyframe(hit.clip, time, transformAt(hit.clip, time), "snap");
+    }
     markDirty();
     renderAll();
   }
@@ -3125,7 +3295,11 @@ export function startApp(): void {
       hideTimelineTip();
       $("transitionPopover").classList.add("hidden");
       $("trackMenu").classList.add("hidden");
-      timeline.setPointerCapture(event.pointerId);
+      try {
+        timeline.setPointerCapture(event.pointerId);
+      } catch {
+        /* Some tablet browsers reject capture; window listeners still track the drag. */
+      }
       armItemPress(event, () => {
         const hit = timelineHit(event);
         if (!hit.clip || !hit.track) {
@@ -3140,14 +3314,14 @@ export function startApp(): void {
       if (y >= HEADER_H) {
         const index = trackIndexAt(y);
         const track = project.tracks[index];
-        if (track && x < 36) {
+        if (track && inLabelColumn(x) && x - labelScrollX() < 36) {
           pushHistory();
           track.locked = !track.locked;
           markDirty();
           renderAll();
           return;
         }
-        if (track && track.kind !== "camera" && x > LABEL_W - 36 && x < LABEL_W + 4) {
+        if (track && track.kind !== "camera" && inLabelColumn(x) && x - labelScrollX() > LABEL_W - 36) {
           openTrackMenu(track, event.clientX, event.clientY);
           return;
         }
@@ -3166,10 +3340,10 @@ export function startApp(): void {
       }
       const hit = timelineHit(event);
       const edgeHit = Boolean(hit.clip && hit.track && hit.edge);
-      if (!edgeHit && (y < HEADER_H || nearPlayhead(x) || x < LABEL_W)) {
+      if (!edgeHit && (y < HEADER_H || nearPlayhead(x) || inLabelColumn(x))) {
         timelineDrag.mode = "scrub";
         timelineDrag.moved = false;
-        time = clamp((x - LABEL_W) / pxPerSec, 0, duration());
+        time = clamp((Math.max(x, labelScrollX() + LABEL_W) - LABEL_W) / pxPerSec, 0, duration());
         pause();
         renderAll();
         return;
@@ -3186,6 +3360,7 @@ export function startApp(): void {
           timelineDrag.clipId = hit.clip.id;
           timelineDrag.origKeyT = hit.keyT;
           timelineDrag.startX = event.clientX;
+          timelineDrag.startCanvasX = canvasXY(event).x;
           timelineDrag.moved = false;
           timelineDrag.historyPushed = false;
           time = hit.clip.start + hit.keyT;
@@ -3195,6 +3370,7 @@ export function startApp(): void {
         timelineDrag.clipId = hit.clip.id;
         timelineDrag.mode = hit.edge || "move";
         timelineDrag.startX = event.clientX;
+        timelineDrag.startCanvasX = canvasXY(event).x;
         timelineDrag.origStart = hit.clip.start;
         timelineDrag.origDuration = hit.clip.duration;
         timelineDrag.origOffset = hit.clip.audioOffset ?? 0;
@@ -3213,7 +3389,7 @@ export function startApp(): void {
       if (!timelineDrag.mode) {
         const { x, y } = canvasXY(event);
         const track = y >= HEADER_H ? project.tracks[trackIndexAt(y)] : undefined;
-        if (track && x < 36) {
+        if (track && inLabelColumn(x) && x - labelScrollX() < 36) {
           timeline.style.cursor = "pointer";
           showTimelineTip(track.locked ? "Unlock track" : "Lock track", event.clientY);
         } else {
@@ -3225,7 +3401,7 @@ export function startApp(): void {
       if (timelineDrag.mode === "scrub") {
         startEdgeScroll(event.clientX);
         const { x } = canvasXY(event);
-        time = clamp((x - LABEL_W) / pxPerSec, 0, duration());
+        time = clamp((Math.max(x, labelScrollX() + LABEL_W) - LABEL_W) / pxPerSec, 0, duration());
         renderStage();
         renderTimeline();
         renderInspector();
@@ -3238,10 +3414,13 @@ export function startApp(): void {
         pushHistory();
         timelineDrag.historyPushed = true;
       }
-      const dx = (event.clientX - timelineDrag.startX) / pxPerSec;
+      pxPerSec = Number(input("timelineZoom").value) || pxPerSec;
+      if (timelineDrag.mode === "move") autoScrollTimeline(event.clientX);
+      const dx = timelineDragDeltaSeconds(timelineDrag.startCanvasX, canvasXY(event).x, pxPerSec);
       if (Math.abs(event.clientX - timelineDrag.startX) > 3) timelineDrag.moved = true;
       if (timelineDrag.mode === "move") {
         hit.clip.start = Math.max(0, snapTime(timelineDrag.origStart + dx, hit.clip.id));
+        moveClipToTrackUnderPointer(hit, event);
       }
       if (timelineDrag.mode === "start") {
         const next = snapTime(timelineDrag.origStart + dx, hit.clip.id);
@@ -3269,6 +3448,7 @@ export function startApp(): void {
         }
         timelineDrag.origKeyT = nextLocal;
         timelineDrag.startX = event.clientX;
+        timelineDrag.startCanvasX = canvasXY(event).x;
       }
       renderTimeline();
       renderStage();
@@ -3324,7 +3504,10 @@ export function startApp(): void {
       if (!item) return;
       addSoundtrackClip(item, at);
     });
-    $("timelineScroll").addEventListener("scroll", () => closeItemMenu());
+    $("timelineScroll").addEventListener("scroll", () => {
+      closeItemMenu();
+      renderTimeline();
+    });
     $("timelineScroll").addEventListener(
       "wheel",
       (event) => {
@@ -3385,10 +3568,12 @@ export function startApp(): void {
     input("mouthOffsetX").value = String(Math.round(transform.offsetX));
     input("mouthOffsetY").value = String(Math.round(transform.offsetY));
     input("mouthScale").value = String(transform.scale);
+    input("mouthRotation").value = String(Math.round(transform.rotation));
     const canAdjust = pad.mouthShapes.length > 0 && (pad.editingMouthIndex >= 0 || pad.activeMouthIndex >= 0);
     input("mouthOffsetX").disabled = !canAdjust;
     input("mouthOffsetY").disabled = !canAdjust;
     input("mouthScale").disabled = !canAdjust;
+    input("mouthRotation").disabled = !canAdjust;
     button("mouthResetTransform").disabled = !canAdjust;
     button("mouthApplyAll").disabled = pad.mouthShapes.length < 2;
   }
@@ -3665,7 +3850,54 @@ export function startApp(): void {
       pad.clear();
       editingAssetId = null;
       savedArtRevision = null;
+      input("saveName").value = "";
       refreshLibrarySaveLight();
+    });
+    $("copyStudioImage").addEventListener("click", () => {
+      editingAssetId = null;
+      savedArtRevision = null;
+      input("saveName").value = "Untitled";
+      refreshLibrarySaveLight();
+      toast("Copied. The original drawing is unchanged.");
+    });
+    const pasteStudioSrc = async (src: string) => {
+      await pad.addPasteLayer(src);
+      toast("Pasted image. Drag to move it, or drag the corner to resize.");
+    };
+    $("pasteStudioImage").addEventListener("click", () => {
+      void (async () => {
+        try {
+          const items = await navigator.clipboard.read();
+          for (const item of items) {
+            const type = item.types.find((entry) => entry.startsWith("image/"));
+            if (!type) continue;
+            const blob = await item.getType(type);
+            await pasteStudioSrc(await readFileAsDataUrl(new File([blob], "paste.png", { type })));
+            return;
+          }
+        } catch {
+          /* Tablet browsers often block clipboard reads, so the picker is the fallback. */
+        }
+        input("pasteStudioFile").click();
+      })();
+    });
+    input("pasteStudioFile").addEventListener("change", () => {
+      const file = input("pasteStudioFile").files?.[0];
+      input("pasteStudioFile").value = "";
+      if (!file) return;
+      void readFileAsDataUrl(file).then((src) => pasteStudioSrc(src));
+    });
+    $("removeStudioBackground").addEventListener("click", () => {
+      const layer = pad.selectedLayer();
+      if (!layer) {
+        toast("Paste or select an image first");
+        return;
+      }
+      toast("Removing background…");
+      void removeImageBackground(layer.src).then(async (result) => {
+        await pad.replaceSelectedLayerSrc(result.src);
+        toast(result.method === "mediapipe" ? "Background removed" : "Background removed with the built-in color key");
+      }).catch(() => toast("Could not remove that background"));
     });
     input("onionToggle").addEventListener("change", () => {
       pad.setOnion(pad.lastSavedSrc, input("onionToggle").checked);
@@ -3673,7 +3905,7 @@ export function startApp(): void {
     $("saveMouthShape").addEventListener("click", () => {
       pad.saveMouthShape();
     });
-    const bindMouthSlider = (id: string, key: "offsetX" | "offsetY" | "scale") => {
+    const bindMouthSlider = (id: string, key: "offsetX" | "offsetY" | "scale" | "rotation") => {
       const slider = input(id);
       slider.addEventListener("pointerdown", () => pad.snapshot());
       slider.addEventListener("input", () => {
@@ -3683,6 +3915,7 @@ export function startApp(): void {
     bindMouthSlider("mouthOffsetX", "offsetX");
     bindMouthSlider("mouthOffsetY", "offsetY");
     bindMouthSlider("mouthScale", "scale");
+    bindMouthSlider("mouthRotation", "rotation");
     $("mouthResetTransform").addEventListener("click", () => {
       void pad.resetMouthTransform();
     });
@@ -3692,6 +3925,10 @@ export function startApp(): void {
     });
     $("addMouthShape").addEventListener("click", () => {
       pad.clearMouthZone();
+      pad.setTool("pen");
+      pad.handMode = false;
+      applyActiveToolSize();
+      syncStudioChrome();
     });
     input("importMouthShapes").addEventListener("change", () => {
       const files = Array.from(input("importMouthShapes").files ?? []);
@@ -3776,6 +4013,11 @@ export function startApp(): void {
     });
     $("saveDrawing").addEventListener("click", () => {
       const existing = editingAssetId ? project.assets.find((item) => item.id === editingAssetId) : undefined;
+      const name = input("saveName").value.trim();
+      if (existing && name && name !== existing.name) {
+        void saveAsset(false);
+        return;
+      }
       if (existing) {
         $("overwriteCharacterModal").classList.remove("hidden");
         return;
@@ -3849,9 +4091,50 @@ export function startApp(): void {
       $("studioLibrary").scrollIntoView({ behavior: "smooth" });
     });
     $("openStudio").addEventListener("click", () => openStudio());
+    window.addEventListener("paste", (event) => {
+      if ($("drawStudio").classList.contains("hidden") || runPoseEdit) return;
+      const file = Array.from(event.clipboardData?.files ?? []).find((item) => item.type.startsWith("image/"));
+      if (!file) return;
+      event.preventDefault();
+      void readFileAsDataUrl(file).then((src) => pasteStudioSrc(src));
+    });
     $("closeStudio").addEventListener("click", () => {
-      if (runPoseEdit) closeRunPoseStudio();
-      else $("drawStudio").classList.add("hidden");
+      if (runPoseEdit) {
+        closeRunPoseStudio();
+        return;
+      }
+      if (studioHasUnsavedChanges()) {
+        $("unsavedStudioModal").classList.remove("hidden");
+        return;
+      }
+      $("drawStudio").classList.add("hidden");
+    });
+    $("unsavedStudioCancel").addEventListener("click", () => $("unsavedStudioModal").classList.add("hidden"));
+    $("unsavedStudioDiscard").addEventListener("click", () => {
+      $("unsavedStudioModal").classList.add("hidden");
+      $("drawStudio").classList.add("hidden");
+    });
+    $("unsavedStudioSave").addEventListener("click", () => {
+      $("unsavedStudioModal").classList.add("hidden");
+      const name = input("saveName").value.trim();
+      const match = name ? project.assets.find((item) => item.name === name) : undefined;
+      if (match) {
+        $("studioNameConflictModal").classList.remove("hidden");
+        return;
+      }
+      void saveAsset(false).then(() => $("drawStudio").classList.add("hidden"));
+    });
+    $("studioNameConflictRename").addEventListener("click", () => {
+      $("studioNameConflictModal").classList.add("hidden");
+      input("saveName").focus();
+      input("saveName").select();
+    });
+    $("studioNameConflictOverwrite").addEventListener("click", () => {
+      $("studioNameConflictModal").classList.add("hidden");
+      const name = input("saveName").value.trim();
+      const match = project.assets.find((item) => item.name === name);
+      if (match) editingAssetId = match.id;
+      void saveAsset(true).then(() => $("drawStudio").classList.add("hidden"));
     });
     $("editAsset").addEventListener("click", () => {
       const asset = project.assets.find((item) => item.id === selectedAssetId);
@@ -4602,6 +4885,7 @@ export function startApp(): void {
       resetCameraLevel();
     });
     $("btnEraseClip").addEventListener("click", eraseSelected);
+    $("btnAddKeyframe").addEventListener("click", () => addKeyframeAtPlayhead());
     $("btnEraseKeyframe").addEventListener("click", () => deleteKeyframeAt());
     $("btnPrevKey").addEventListener("click", () => jumpKeyframe(-1));
     $("btnNextKey").addEventListener("click", () => jumpKeyframe(1));

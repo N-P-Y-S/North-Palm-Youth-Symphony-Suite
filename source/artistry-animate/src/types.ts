@@ -50,6 +50,7 @@ export interface MouthShape {
   offsetX?: number;
   offsetY?: number;
   scale?: number;
+  rotation?: number;
 }
 
 export interface MouthRig {

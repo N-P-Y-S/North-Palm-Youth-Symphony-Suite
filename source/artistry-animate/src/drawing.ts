@@ -1,8 +1,17 @@
-import { drawMouthInRegion, mouthTransformOf, type MouthTransform } from "./mouth-layout";
+import { drawMouthInRegion, mouthBox, mouthTransformOf, type MouthTransform } from "./mouth-layout";
 import { coverMouthDrawing, knockoutMouthBackground, repairMouthHole } from "./mouth-cover";
 import type { MouthRegion, MouthShape, MouthSoundTag } from "./types";
 
 export type DrawTool = "pen" | "eraser" | "lasso" | "fill";
+
+export interface PasteLayer {
+  id: string;
+  src: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
 
 interface StudioSnapshot {
   pixels: ImageData;
@@ -12,6 +21,8 @@ interface StudioSnapshot {
   activeMouthIndex: number;
   editingMouthIndex: number;
   tool: DrawTool;
+  layers: PasteLayer[];
+  selectedLayerId: string | null;
 }
 
 interface PointerSample {
@@ -74,6 +85,10 @@ export class DrawingPad {
   mouthShapes: MouthShape[] = [];
   activeMouthIndex = -1;
   editingMouthIndex = -1;
+  layers: PasteLayer[] = [];
+  selectedLayerId: string | null = null;
+  private layerImages = new Map<string, HTMLImageElement>();
+  private layerDrag: { mode: "move" | "resize" | "rotate"; id: string; startX: number; startY: number; orig: PasteLayer; origRotation: number } | null = null;
   onChange: (() => void) | null = null;
   onViewChange: (() => void) | null = null;
   zoom = 1;
@@ -186,13 +201,68 @@ export class DrawingPad {
     this.mouthRegion = null;
     this.ghostMouthSrc = null;
     this.editingMouthIndex = -1;
+    this.layers = [];
+    this.selectedLayerId = null;
     this.paint();
     this.notify();
   }
 
   toDataUrl(): string {
     this.commitStroke();
+    this.flattenLayers();
     return this.art.toDataURL("image/png");
+  }
+
+  async addPasteLayer(src: string): Promise<void> {
+    const img = await loadImage(src);
+    img.dataset.src = src;
+    this.snapshot();
+    const max = Math.min(this.art.width, this.art.height) * 0.55;
+    const scale = Math.min(1, max / Math.max(img.width, img.height));
+    const w = Math.max(24, img.width * scale);
+    const h = Math.max(24, img.height * scale);
+    const layer: PasteLayer = {
+      id: `layer_${Math.random().toString(36).slice(2, 9)}`,
+      src,
+      x: (this.art.width - w) / 2,
+      y: (this.art.height - h) / 2,
+      w,
+      h,
+    };
+    this.layers.push(layer);
+    this.layerImages.set(layer.id, img);
+    this.selectedLayerId = layer.id;
+    this.artRevision += 1;
+    this.paint();
+    this.notify();
+  }
+
+  selectedLayer(): PasteLayer | null {
+    return this.layers.find((layer) => layer.id === this.selectedLayerId) ?? null;
+  }
+
+  async replaceSelectedLayerSrc(src: string): Promise<void> {
+    const layer = this.selectedLayer();
+    if (!layer) return;
+    const img = await loadImage(src);
+    img.dataset.src = src;
+    this.snapshot();
+    layer.src = src;
+    this.layerImages.set(layer.id, img);
+    this.artRevision += 1;
+    this.paint();
+    this.notify();
+  }
+
+  flattenLayers(): void {
+    if (!this.layers.length) return;
+    for (const layer of this.layers) {
+      const img = this.layerImage(layer);
+      if (img) this.ctx.drawImage(img, layer.x, layer.y, layer.w, layer.h);
+    }
+    this.layers = [];
+    this.selectedLayerId = null;
+    this.artRevision += 1;
   }
 
   async exportImage(kind: "jpeg" | "png" | "transparent"): Promise<Blob> {
@@ -202,6 +272,7 @@ export class DrawingPad {
     canvas.height = this.art.height;
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("Could not export drawing");
+    this.flattenLayers();
     if (kind !== "transparent") {
       ctx.fillStyle = "#ffffff";
       ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -241,6 +312,8 @@ export class DrawingPad {
     this.activeMouthIndex = this.mouthShapes.length ? 0 : -1;
     this.editingMouthIndex = -1;
     this.ghostMouthSrc = null;
+    this.layers = [];
+    this.selectedLayerId = null;
     this.paint();
     this.notify();
   }
@@ -259,6 +332,7 @@ export class DrawingPad {
 
   bodyWithoutMouth(): string {
     this.commitStroke();
+    this.flattenLayers();
     if (!this.mouthRegion) return this.toDataUrl();
     const canvas = document.createElement("canvas");
     canvas.width = this.art.width;
@@ -290,7 +364,7 @@ export class DrawingPad {
     const src = this.extractRegion(this.mouthRegion);
     if (this.editingMouthIndex >= 0 && this.editingMouthIndex < this.mouthShapes.length) {
       const current = this.mouthShapes[this.editingMouthIndex]!;
-      this.mouthShapes[this.editingMouthIndex] = { ...current, src, offsetX: 0, offsetY: 0, scale: 1 };
+      this.mouthShapes[this.editingMouthIndex] = { ...current, src, offsetX: 0, offsetY: 0, scale: 1, rotation: 0 };
       this.activeMouthIndex = this.editingMouthIndex;
     } else {
       this.mouthShapes.push({
@@ -301,6 +375,7 @@ export class DrawingPad {
         offsetX: 0,
         offsetY: 0,
         scale: 1,
+        rotation: 0,
       });
       this.activeMouthIndex = this.mouthShapes.length - 1;
       this.editingMouthIndex = -1;
@@ -328,6 +403,7 @@ export class DrawingPad {
         offsetX: 0,
         offsetY: 0,
         scale: 1,
+        rotation: 0,
       });
       added += 1;
     }
@@ -362,11 +438,12 @@ export class DrawingPad {
     this.mouthShapes[index] = { ...shape, ...next };
     this.artRevision += 1;
     if (this.editingMouthIndex === index) await this.redrawEditingMouth();
+    else this.paint();
     this.notify();
   }
 
   async resetMouthTransform(): Promise<void> {
-    await this.setMouthTransform({ offsetX: 0, offsetY: 0, scale: 1 }, true);
+    await this.setMouthTransform({ offsetX: 0, offsetY: 0, scale: 1, rotation: 0 }, true);
   }
 
   applyMouthTransformToAll(): void {
@@ -382,9 +459,17 @@ export class DrawingPad {
     const shape = this.mouthShapes[this.editingMouthIndex];
     if (!shape || !this.mouthRegion) return;
     const img = await loadImage(shape.src);
+    const current = this.mouthShapes[this.editingMouthIndex];
+    if (!current || !this.mouthRegion) return;
     const region = this.mouthRegion;
-    coverMouthDrawing(this.ctx, region);
-    drawMouthInRegion(this.ctx, img, region, shape);
+    const pad = Math.ceil(Math.max(region.w, region.h) * 0.6);
+    coverMouthDrawing(this.ctx, {
+      x: Math.max(0, region.x - pad),
+      y: Math.max(0, region.y - pad),
+      w: region.w + pad * 2,
+      h: region.h + pad * 2,
+    });
+    drawMouthInRegion(this.ctx, img, region, current);
     this.paint();
   }
 
@@ -403,10 +488,12 @@ export class DrawingPad {
     const shape = this.mouthShapes[index];
     if (!shape || !this.mouthRegion) return;
     const img = await loadImage(shape.src);
+    const current = this.mouthShapes[index];
+    if (!current || !this.mouthRegion) return;
     this.snapshot();
     const region = this.mouthRegion;
     coverMouthDrawing(this.ctx, region);
-    drawMouthInRegion(this.ctx, img, region, shape);
+    drawMouthInRegion(this.ctx, img, region, current);
     this.artRevision += 1;
     this.activeMouthIndex = index;
     this.editingMouthIndex = index;
@@ -517,6 +604,7 @@ export class DrawingPad {
       this.previewCtx.restore();
     }
     this.previewCtx.drawImage(this.art, 0, 0);
+    this.paintLayers(this.previewCtx);
     if (this.stroking) {
       this.previewCtx.save();
       if (this.tool === "eraser") {
@@ -566,6 +654,8 @@ export class DrawingPad {
       activeMouthIndex: this.activeMouthIndex,
       editingMouthIndex: this.editingMouthIndex,
       tool: this.tool,
+      layers: this.layers.map((layer) => ({ ...layer })),
+      selectedLayerId: this.selectedLayerId,
     };
   }
 
@@ -578,6 +668,8 @@ export class DrawingPad {
     this.activeMouthIndex = snapshot.activeMouthIndex;
     this.editingMouthIndex = snapshot.editingMouthIndex;
     this.tool = snapshot.tool;
+    this.layers = snapshot.layers.map((layer) => ({ ...layer }));
+    this.selectedLayerId = snapshot.selectedLayerId;
     this.lasso = [];
     this.drawing = false;
     this.clearStroke();
@@ -608,13 +700,95 @@ export class DrawingPad {
     return img.complete && img.naturalWidth > 0 ? img : null;
   }
 
+  private layerImage(layer: PasteLayer): HTMLImageElement | null {
+    const cached = this.layerImages.get(layer.id);
+    if (cached && cached.dataset.src === layer.src) {
+      return cached.complete && cached.naturalWidth > 0 ? cached : null;
+    }
+    const img = new Image();
+    img.dataset.src = layer.src;
+    img.onload = () => this.paint();
+    img.src = layer.src;
+    this.layerImages.set(layer.id, img);
+    return img.complete && img.naturalWidth > 0 ? img : null;
+  }
+
+  private paintLayers(ctx: CanvasRenderingContext2D): void {
+    for (const layer of this.layers) {
+      const img = this.layerImage(layer);
+      if (img) ctx.drawImage(img, layer.x, layer.y, layer.w, layer.h);
+    }
+  }
+
+  private selectedMouthShape(): MouthShape | null {
+    const index = this.editingMouthIndex >= 0 ? this.editingMouthIndex : this.activeMouthIndex;
+    return index >= 0 ? this.mouthShapes[index] ?? null : null;
+  }
+
+  mouthRotateHandle(): { x: number; y: number } | null {
+    if (!this.mouthRegion || !this.showMouthGuide || !this.selectedMouthShape()) return null;
+    const box = mouthBox(this.mouthRegion, this.selectedMouthShape() ?? undefined);
+    const rad = (box.rotation * Math.PI) / 180;
+    const reach = box.h / 2 + 22;
+    return {
+      x: box.cx + Math.sin(rad) * reach,
+      y: box.cy - Math.cos(rad) * reach,
+    };
+  }
+
+  private hitMouthRotate(x: number, y: number): boolean {
+    const handle = this.mouthRotateHandle();
+    return Boolean(handle && Math.hypot(x - handle.x, y - handle.y) <= 16);
+  }
+
+  private layerAt(x: number, y: number): PasteLayer | null {
+    for (let i = this.layers.length - 1; i >= 0; i -= 1) {
+      const layer = this.layers[i]!;
+      if (x >= layer.x && x <= layer.x + layer.w && y >= layer.y && y <= layer.y + layer.h) return layer;
+    }
+    return null;
+  }
+
+  private hitLayerResize(layer: PasteLayer, x: number, y: number): boolean {
+    return Math.hypot(x - (layer.x + layer.w), y - (layer.y + layer.h)) <= 16;
+  }
+
   private drawMouthOverlay(): void {
+    const shape = this.selectedMouthShape();
     if (this.mouthRegion && this.showMouthGuide) {
       this.view.save();
       this.view.strokeStyle = "#e23b3b";
       this.view.lineWidth = 2;
       this.view.setLineDash([6, 4]);
-      this.view.strokeRect(this.mouthRegion.x, this.mouthRegion.y, this.mouthRegion.w, this.mouthRegion.h);
+      if (shape) {
+        const box = mouthBox(this.mouthRegion, shape);
+        this.view.translate(box.cx, box.cy);
+        this.view.rotate((box.rotation * Math.PI) / 180);
+        this.view.strokeRect(-box.w / 2, -box.h / 2, box.w, box.h);
+        const handle = this.mouthRotateHandle();
+        if (handle) {
+          this.view.setTransform(1, 0, 0, 1, 0, 0);
+          this.view.setLineDash([]);
+          this.view.fillStyle = "#e23b3b";
+          this.view.beginPath();
+          this.view.arc(handle.x, handle.y, 8, 0, Math.PI * 2);
+          this.view.fill();
+        }
+      } else {
+        this.view.strokeRect(this.mouthRegion.x, this.mouthRegion.y, this.mouthRegion.w, this.mouthRegion.h);
+      }
+      this.view.restore();
+    }
+    const layer = this.selectedLayer();
+    if (layer) {
+      this.view.save();
+      this.view.strokeStyle = "#1f6feb";
+      this.view.lineWidth = 2;
+      this.view.setLineDash([5, 4]);
+      this.view.strokeRect(layer.x, layer.y, layer.w, layer.h);
+      this.view.setLineDash([]);
+      this.view.fillStyle = "#1f6feb";
+      this.view.fillRect(layer.x + layer.w - 7, layer.y + layer.h - 7, 14, 14);
       this.view.restore();
     }
     if (this.lasso.length > 1) {
@@ -676,6 +850,39 @@ export class DrawingPad {
 
       this.activePointerId = event.pointerId;
       const p = this.point(event);
+      if (this.hitMouthRotate(p.x, p.y)) {
+        const shape = this.selectedMouthShape();
+        this.snapshot();
+        this.layerDrag = {
+          mode: "rotate",
+          id: shape?.id ?? "",
+          startX: p.x,
+          startY: p.y,
+          orig: { id: "", src: "", x: 0, y: 0, w: 0, h: 0 },
+          origRotation: mouthTransformOf(shape ?? undefined).rotation,
+        };
+        this.drawing = true;
+        return;
+      }
+      const selected = this.selectedLayer();
+      const hitLayer = selected && this.hitLayerResize(selected, p.x, p.y) ? selected : this.layerAt(p.x, p.y);
+      if (hitLayer) {
+        this.snapshot();
+        this.selectedLayerId = hitLayer.id;
+        this.layerDrag = {
+          mode: selected && this.hitLayerResize(hitLayer, p.x, p.y) ? "resize" : "move",
+          id: hitLayer.id,
+          startX: p.x,
+          startY: p.y,
+          orig: { ...hitLayer },
+          origRotation: 0,
+        };
+        this.drawing = true;
+        this.paint();
+        this.notify();
+        return;
+      }
+      this.selectedLayerId = null;
       if (this.tool === "fill") {
         this.fillAt(p.x, p.y);
         return;
@@ -711,6 +918,30 @@ export class DrawingPad {
       if (!this.drawing) return;
       if (this.activePointerId !== null && event.pointerId !== this.activePointerId) return;
       event.preventDefault();
+      if (this.layerDrag) {
+        const p = this.point(event);
+        if (this.layerDrag.mode === "rotate" && this.mouthRegion) {
+          const box = mouthBox(this.mouthRegion, this.selectedMouthShape() ?? undefined);
+          const angle = (Math.atan2(p.x - box.cx, box.cy - p.y) * 180) / Math.PI;
+          void this.setMouthTransform({ rotation: angle }, false);
+        } else {
+          const layer = this.layers.find((item) => item.id === this.layerDrag?.id);
+          if (layer) {
+            const dx = p.x - this.layerDrag.startX;
+            const dy = p.y - this.layerDrag.startY;
+            if (this.layerDrag.mode === "move") {
+              layer.x = this.layerDrag.orig.x + dx;
+              layer.y = this.layerDrag.orig.y + dy;
+            } else {
+              layer.w = Math.max(16, this.layerDrag.orig.w + dx);
+              layer.h = Math.max(16, this.layerDrag.orig.h + dy);
+            }
+            this.artRevision += 1;
+            this.paint();
+          }
+        }
+        return;
+      }
       if (this.tool === "lasso") {
         const p = this.point(event);
         this.lasso.push({ x: p.x, y: p.y });
@@ -743,6 +974,14 @@ export class DrawingPad {
         return;
       }
       if (this.activePointerId !== null && event.pointerId !== this.activePointerId) return;
+      if (this.layerDrag) {
+        this.layerDrag = null;
+        this.drawing = false;
+        this.activePointerId = null;
+        this.paint();
+        this.notify();
+        return;
+      }
       if (!this.drawing) {
         this.activePointerId = null;
         return;
