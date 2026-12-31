@@ -20,11 +20,38 @@ export interface VideoExportResult {
 
 function recorderMp4Type(): string | null {
   if (typeof MediaRecorder === "undefined") return null;
-  for (const type of MP4_RECORDER_TYPES) {
-    if (!MediaRecorder.isTypeSupported(type)) continue;
-    if (type.includes("avc1") || type.includes("avc")) return type;
+  return MP4_RECORDER_TYPES.find((type) => MediaRecorder.isTypeSupported(type)) ?? null;
+}
+
+async function webCodecsH264Supported(project: Project): Promise<boolean> {
+  if (typeof VideoEncoder === "undefined") return false;
+  try {
+    const support = await VideoEncoder.isConfigSupported({
+      codec: "avc1.42001f",
+      width: project.width,
+      height: project.height,
+      bitrate: 6_000_000,
+      framerate: project.fps,
+    });
+    return Boolean(support.supported);
+  } catch {
+    return false;
   }
-  return null;
+}
+
+async function nativeAacSupported(): Promise<boolean> {
+  if (typeof AudioEncoder === "undefined") return false;
+  try {
+    const support = await AudioEncoder.isConfigSupported({
+      codec: "mp4a.40.2",
+      sampleRate: 48000,
+      numberOfChannels: 2,
+      bitrate: 128000,
+    });
+    return Boolean(support.supported);
+  } catch {
+    return false;
+  }
 }
 
 function webmType(): string {
@@ -116,23 +143,31 @@ export async function exportProjectVideo(
   await prepareExport(project);
   const safe = project.title.replace(/[^\w\-]+/g, "_") || "artistry-animate";
 
+  if (await webCodecsH264Supported(project)) {
+    try {
+      const blob = await exportWithWebCodecs(project, duration, onProgress);
+      return { blob, filename: `${safe}.mp4` };
+    } catch {
+      /* Fall through to the recorder if WebCodecs cannot finish the MP4. */
+    }
+  }
+
   const recorderType = recorderMp4Type();
   if (recorderType) {
     const blob = await exportWithRecorder(project, duration, recorderType, onProgress);
-    return { blob, filename: `${safe}.mp4` };
-  }
-
-  try {
-    const blob = await exportWithWebCodecs(project, duration, onProgress);
-    return { blob, filename: `${safe}.mp4` };
-  } catch {
-    const blob = await exportWithRecorder(project, duration, webmType(), onProgress);
     return {
       blob,
-      filename: `${safe}.webm`,
-      notice: "This browser could not make an MP4, so the video was saved as a WebM file.",
+      filename: `${safe}.mp4`,
+      notice: "Keep this tab open while exporting.",
     };
   }
+
+  const blob = await exportWithRecorder(project, duration, webmType(), onProgress);
+  return {
+    blob,
+    filename: `${safe}.webm`,
+    notice: "Keep this tab open while exporting. This browser could not make an MP4, so the video was saved as a WebM file.",
+  };
 }
 
 async function exportWithRecorder(
@@ -160,7 +195,8 @@ async function exportWithRecorder(
     }
   }
 
-  const canvasStream = canvas.captureStream(project.fps);
+  const canvasStream = canvas.captureStream(0);
+  const videoTrack = canvasStream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack | undefined;
   const mixed = new MediaStream([...canvasStream.getVideoTracks(), ...mix.stream.getAudioTracks()]);
   const recorder = new MediaRecorder(mixed, mimeType ? { mimeType } : undefined);
   const chunks: BlobPart[] = [];
@@ -176,21 +212,24 @@ async function exportWithRecorder(
   });
 
   safeRender(canvas, project, 0);
+  videoTrack?.requestFrame();
   recorder.start(100);
+  onProgress(0, "Keep this tab open while exporting. Rendering 0%");
   const started = performance.now();
   await new Promise<void>((resolve) => {
     const tick = () => {
       const elapsed = (performance.now() - started) / 1000;
       const time = Math.min(duration, elapsed);
       safeRender(canvas, project, time);
-      onProgress(time / duration, `Rendering ${Math.round((time / duration) * 100)}%`);
+      videoTrack?.requestFrame();
+      onProgress(time / duration, `Keep this tab open while exporting. Rendering ${Math.round((time / duration) * 100)}%`);
       if (elapsed >= duration + 0.15) {
         resolve();
         return;
       }
-      requestAnimationFrame(tick);
+      scheduleRecorderTick(tick, project.fps);
     };
-    tick();
+    scheduleRecorderTick(tick, project.fps);
   });
   recorder.stop();
   scheduled.forEach((node) => {
@@ -269,8 +308,7 @@ async function exportWithWebCodecs(
 async function encodeAacIntoMuxer(muxer: Muxer<ArrayBufferTarget>, buffer: AudioBuffer): Promise<void> {
   const sampleRate = 48000;
   const channels = 2;
-  const native = typeof AudioEncoder !== "undefined"
-    && (await AudioEncoder.isConfigSupported({ codec: "mp4a.40.2", sampleRate, numberOfChannels: channels, bitrate: 128000 })).supported;
+  const native = await nativeAacSupported();
 
   if (native) {
     const encoder = new AudioEncoder({
@@ -349,6 +387,29 @@ export function aacLcConfig(sampleRate: number, channels: number): Uint8Array {
   const index = Math.max(0, rates.indexOf(sampleRate));
   const bits = (2 << 11) | (index << 7) | (channels << 3);
   return new Uint8Array([(bits >> 8) & 0xff, bits & 0xff]);
+}
+
+function scheduleRecorderTick(tick: () => void, fps: number): void {
+  const delay = Math.max(8, Math.round(1000 / Math.max(1, fps)));
+  if (document.hidden) {
+    recorderTimer(delay, tick);
+    return;
+  }
+  requestAnimationFrame(() => tick());
+}
+
+function recorderTimer(delay: number, tick: () => void): void {
+  const workerSource = "onmessage=(event)=>{setTimeout(()=>postMessage(0), event.data);}";
+  try {
+    const worker = new Worker(URL.createObjectURL(new Blob([workerSource], { type: "text/javascript" })));
+    worker.onmessage = () => {
+      worker.terminate();
+      tick();
+    };
+    worker.postMessage(delay);
+  } catch {
+    window.setTimeout(tick, delay);
+  }
 }
 
 function libraryAudioSrc(id: SfxId | undefined): string | undefined {
