@@ -16,14 +16,14 @@ export const SUITE_APPS: SuiteApp[] = [
     nameKey: "donationTracker",
     href: "./donation-tracker/",
     icon: "donation-tracker-icon.png",
-    version: "v1.04",
+    version: "v1.05",
     liveUrl: "./donation-tracker/",
   },
 ];
 
 export const COMING_SOON_SLOTS = 2;
 
-export const SUITE_VERSION = "v1.02";
+export const SUITE_VERSION = "v1.03";
 
 export const CANONICAL_SUITE_URL =
   "https://n-p-y-s.github.io/North-Palm-Youth-Symphony-Suite/";
