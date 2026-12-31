@@ -1,6 +1,6 @@
 # Artistry Animate
 
-Beginner-friendly storytime animation studio (v1.14). Make stick-figure cartoons with auto-keyframe motion, a tactile camera, talking mouths, run cycles, soundtrack recording, cartoon sound effects, folders, tablet-friendly editing, and optional Google Drive cloud save.
+Beginner-friendly storytime animation studio (v1.15). Make stick-figure cartoons with auto-keyframe motion, a tactile camera, talking mouths, run cycles, soundtrack recording, cartoon sound effects, folders, tablet-friendly editing, and optional Google Drive cloud save.
 
 This app is **not** listed on NPYS Suite Home. Open it from its own folder URL.
 

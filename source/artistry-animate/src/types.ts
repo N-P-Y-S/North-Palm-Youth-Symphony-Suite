@@ -212,7 +212,7 @@ export const SNAP_PX = 9;
 export const TRANSITION_SEC = 0.4;
 export const HISTORY_LIMIT = 32;
 // Bump by one on every published update (v1.14, v1.15, ...). Stay below 2.0 until Victor says otherwise.
-export const APP_VERSION = "v1.14";
+export const APP_VERSION = "v1.15";
 export const RUN_POSE_MIN = 2;
 export const RUN_POSE_MAX = 6;
 export const RUN_SPEED_FRAMES: Record<RunSpeed, number> = {
