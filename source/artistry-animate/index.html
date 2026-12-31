@@ -42,7 +42,7 @@
               </svg>
             </button>
           </div>
-          <p class="home-version" data-testid="home-version">v1.13</p>
+          <p class="home-version" data-testid="home-version">v1.14</p>
         </header>
 
         <section class="home-library" id="homeLibrary" data-testid="home-library">
@@ -215,6 +215,7 @@
             <label>Talking-mouth sensitivity
               <input id="talkSensitivity" type="range" min="0.01" max="0.2" step="0.005" value="0.045" />
             </label>
+            <div id="pendingRecording" class="sound-card hidden" data-testid="pending-recording"></div>
             <div id="soundtrackList" class="soundtrack-list" data-testid="soundtrack-list"></div>
           </section>
         </div>
@@ -679,7 +680,7 @@
         <div id="shortcutList" class="shortcut-list" data-testid="shortcut-list"></div>
         <section class="settings-about" data-testid="settings-about">
           <h2>About &amp; Legal</h2>
-          <p class="version-line" data-testid="settings-version">Artistry Animate v1.13</p>
+          <p class="version-line" data-testid="settings-version">Artistry Animate v1.14</p>
           <a class="settings-legal-link" href="./privacy.html" data-testid="privacy-link">Privacy Policy</a>
           <a class="settings-legal-link" href="./terms.html" data-testid="terms-link">Terms of Use</a>
           <div class="sound-credits" data-testid="sound-credits">
@@ -702,6 +703,51 @@
         <div class="modal-actions">
           <button type="button" id="resetShortcuts" data-testid="reset-shortcuts">Reset to Defaults</button>
           <button type="button" id="closeSettings" class="primary">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="unsavedRecordingModal" class="modal hidden" data-testid="unsaved-recording-modal">
+      <div class="modal-card">
+        <h1>Do you want to save your recording?</h1>
+        <div class="modal-actions">
+          <button type="button" id="unsavedRecordingSave" class="save-action" data-testid="unsaved-recording-save">Save</button>
+          <button type="button" id="unsavedRecordingDiscard" data-testid="unsaved-recording-discard">Don't save</button>
+          <button type="button" id="unsavedRecordingCancel" data-testid="unsaved-recording-cancel">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="saveRecordingModal" class="modal hidden" data-testid="save-recording-modal">
+      <div class="modal-card">
+        <h1 id="saveRecordingTitle">Save to…</h1>
+        <div id="saveRecordingChoices" class="modal-actions"></div>
+        <label id="saveRecordingNewWrap" class="hidden">New folder
+          <input id="saveRecordingNewName" type="text" maxlength="40" data-testid="save-recording-new-name" />
+        </label>
+        <div class="modal-actions">
+          <button type="button" id="saveRecordingCancel" data-testid="save-recording-cancel">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="audioTrackModal" class="modal hidden" data-testid="audio-track-modal">
+      <div class="modal-card">
+        <h1>Add to which audio track?</h1>
+        <div id="audioTrackChoices" class="modal-actions"></div>
+        <div class="modal-actions">
+          <button type="button" id="audioTrackCancel" data-testid="audio-track-cancel">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="deleteSoundModal" class="modal hidden" data-testid="delete-sound-modal">
+      <div class="modal-card">
+        <h1>Delete this sound?</h1>
+        <p id="deleteSoundText">This removes the saved sound from the project.</p>
+        <div class="modal-actions">
+          <button type="button" id="deleteSoundYes" class="danger" data-testid="delete-sound-yes">Delete</button>
+          <button type="button" id="deleteSoundNo" data-testid="delete-sound-no">Cancel</button>
         </div>
       </div>
     </div>

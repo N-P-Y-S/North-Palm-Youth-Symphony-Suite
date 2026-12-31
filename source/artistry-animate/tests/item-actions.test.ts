@@ -40,7 +40,7 @@ describe("item context menu", () => {
     expect(contextMenuActions("prop").map((item) => item.id)).toEqual(["edit", "duplicate", "delete"]);
     expect(contextMenuActions("photo").map((item) => item.id)).toEqual(["duplicate", "replace", "delete"]);
     expect(contextMenuActions("sticker").map((item) => item.id)).toEqual(["duplicate", "replace", "delete"]);
-    expect(contextMenuActions("audio").map((item) => item.id)).toEqual(["duplicate", "replace", "delete"]);
+    expect(contextMenuActions("audio").map((item) => item.id)).toEqual(["duplicate", "replace", "add-volume", "reset-volume", "delete"]);
     expect(contextMenuActions("text").map((item) => item.label)).toEqual(["Edit", "Duplicate", "Delete"]);
   });
 

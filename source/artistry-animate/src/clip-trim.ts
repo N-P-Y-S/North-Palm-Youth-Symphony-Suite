@@ -81,6 +81,7 @@ export function trimClipStart(
     );
   }
   if (clip.audioSrc) clip.audioOffset = Math.max(0, origOffset + delta);
+  if (clip.volumeKeys) clip.volumeKeys = retimeKeys(clip.volumeKeys, delta, clip.duration);
 }
 
 export function trimClipEnd(
@@ -102,5 +103,8 @@ export function trimClipEnd(
   }
   if (clip.cameraKeyframes) {
     clip.cameraKeyframes = clip.cameraKeyframes.filter((key) => key.t <= clip.duration + EDGE_EPS);
+  }
+  if (clip.volumeKeys) {
+    clip.volumeKeys = clip.volumeKeys.filter((key) => key.t <= clip.duration + EDGE_EPS);
   }
 }

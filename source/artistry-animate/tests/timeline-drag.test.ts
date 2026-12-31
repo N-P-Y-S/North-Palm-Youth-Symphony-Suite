@@ -16,7 +16,8 @@ describe("timeline drag", () => {
     expect(tracksCompatible("character", "character")).toBe(true);
     expect(tracksCompatible("character", "prop")).toBe(false);
     expect(tracksCompatible("sfx", "sfx")).toBe(true);
-    expect(tracksCompatible("sfx", "voice")).toBe(false);
+    expect(tracksCompatible("sfx", "voice")).toBe(true);
+    expect(tracksCompatible("voice", "sfx")).toBe(true);
     expect(tracksCompatible("voice", "voice")).toBe(true);
   });
 });

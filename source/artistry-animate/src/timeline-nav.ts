@@ -6,8 +6,12 @@ export function trackNavStops(track: Track): number[] {
   const stops: number[] = [];
   for (const clip of track.clips) {
     stops.push(clip.start, clip.start + clip.duration);
-    const keys = track.kind === "camera" ? clip.cameraKeyframes ?? [] : clip.keyframes;
-    if (track.kind === "camera" || track.kind === "character" || track.kind === "prop" || track.kind === "text") {
+    const keys = track.kind === "camera"
+      ? clip.cameraKeyframes ?? []
+      : track.kind === "voice" || track.kind === "sfx"
+        ? clip.volumeKeys ?? []
+        : clip.keyframes;
+    if (track.kind === "camera" || track.kind === "character" || track.kind === "prop" || track.kind === "text" || track.kind === "voice" || track.kind === "sfx") {
       for (const key of keys) stops.push(clip.start + key.t);
     }
   }
