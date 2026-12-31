@@ -12,12 +12,18 @@ const imageCache = new Map<string, HTMLImageElement>();
 let stickerLiveAnimation = false;
 const audioBuffers = new Map<string, AudioBuffer>();
 
+function startImage(src: string): HTMLImageElement {
+  const img = new Image();
+  if (/^https?:\/\//i.test(src)) img.crossOrigin = "anonymous";
+  img.src = src;
+  return img;
+}
+
 export function getCachedImage(src: string): HTMLImageElement | null {
   const cached = imageCache.get(src);
   if (cached?.complete && cached.naturalWidth > 0) return cached;
   if (!cached) {
-    const img = new Image();
-    img.src = src;
+    const img = startImage(src);
     imageCache.set(src, img);
   }
   return null;
@@ -56,11 +62,8 @@ export function preloadProject(project: Project, onReady?: () => void): void {
     const cached = imageCache.get(src);
     if (cached?.complete && cached.naturalWidth > 0) continue;
     pending += 1;
-    const img = cached ?? new Image();
-    if (!cached) {
-      img.src = src;
-      imageCache.set(src, img);
-    }
+    const img = cached ?? startImage(src);
+    if (!cached) imageCache.set(src, img);
     if (img.complete && img.naturalWidth > 0) {
       done();
       continue;
@@ -341,25 +344,26 @@ function drawClip(
   const opacity = clipOpacity(track, clip, time);
   if (opacity <= 0.001) return;
   ctx.save();
-  ctx.globalAlpha *= opacity;
-  if (track.kind === "text") {
-    drawText(ctx, clip, transform);
+  try {
+    ctx.globalAlpha *= opacity;
+    if (track.kind === "text") {
+      drawText(ctx, clip, transform);
+      return;
+    }
+    const asset = project.assets.find((item) => item.id === clip.assetId);
+    if (!asset) return;
+    ctx.translate(transform.x, transform.y);
+    ctx.rotate((transform.rotation * Math.PI) / 180);
+    ctx.scale(transform.scale, transform.scale);
+    if (!drawRunPose(ctx, asset, clip, sampleTime, project, track) && !drawMouthRig(ctx, asset, sampleTime, project, track)) {
+      const img = getCachedImage(assetFrame(asset, sampleTime));
+      if (img) ctx.drawImage(img, -img.width / 2, -img.height / 2);
+    }
+  } catch {
+    /* One bad drawing, mouth, or sticker must not stop the rest of the frame. */
+  } finally {
     ctx.restore();
-    return;
   }
-  const asset = project.assets.find((item) => item.id === clip.assetId);
-  if (!asset) {
-    ctx.restore();
-    return;
-  }
-  ctx.translate(transform.x, transform.y);
-  ctx.rotate((transform.rotation * Math.PI) / 180);
-  ctx.scale(transform.scale, transform.scale);
-  if (!drawRunPose(ctx, asset, clip, sampleTime, project, track) && !drawMouthRig(ctx, asset, sampleTime, project, track)) {
-    const img = getCachedImage(assetFrame(asset, sampleTime));
-    if (img) ctx.drawImage(img, -img.width / 2, -img.height / 2);
-  }
-  ctx.restore();
 }
 
 export function clipBounds(project: Project, track: Track, clip: Clip): { w: number; h: number } {
@@ -457,7 +461,11 @@ export function renderProject(
       if (ghostSkip?.has(clip.id)) continue;
       const window = clipDrawWindow(track, clip);
       if (time >= window.start && (time < window.end || (clip.id === selectedClipId && time <= window.end + 1 / 48))) {
-        drawClip(ctx, project, track, clip, time);
+        try {
+          drawClip(ctx, project, track, clip, time);
+        } catch {
+          /* Keep rendering the other clips. */
+        }
       }
     }
   }

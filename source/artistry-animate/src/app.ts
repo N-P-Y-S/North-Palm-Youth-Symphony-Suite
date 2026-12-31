@@ -18,6 +18,7 @@ import { removeImageBackground } from "./background-remove";
 import { DrawingPad } from "./drawing";
 import { snapThresholdSeconds, timelineDragDeltaSeconds, tracksCompatible } from "./timeline-drag";
 import { exportProjectFrame, exportProjectVideo } from "./export";
+import { prepareLibrarySticker, prepareProjectMedia } from "./sticker-media";
 import { clipAtTrackTime, nextTrackStop, trackNavStops } from "./timeline-nav";
 import { HistoryStack } from "./history";
 import { clamp, downloadBlob, formatTime, readFileAsDataUrl, uid } from "./ids";
@@ -388,6 +389,10 @@ export function startApp(): void {
     project = next;
     rememberProjectSounds();
     rememberProjectStickers();
+    void prepareProjectMedia(project).then(() => {
+      preloadProject(project, () => renderAll());
+      void saveProject(project);
+    });
     time = 0;
     selectedClipId = null;
     selectedTrackId = project.tracks[0]?.id ?? null;
@@ -5045,6 +5050,10 @@ export function startApp(): void {
           $("exportLabel").textContent = label;
         });
         downloadBlob(result.blob, result.filename);
+        if (result.notice) {
+          $("exportLabel").textContent = result.notice;
+          await new Promise((resolve) => window.setTimeout(resolve, 2800));
+        }
       } catch (error) {
         $("exportLabel").textContent = error instanceof Error ? error.message : "Export failed";
         await new Promise((resolve) => window.setTimeout(resolve, 1200));
@@ -5205,6 +5214,15 @@ export function startApp(): void {
     const stickers = await loadStickerLibrary();
     deviceStickers = stickers.stickers;
     deviceStickerCategories = stickers.categories;
+    let stickersChanged = false;
+    for (const sticker of deviceStickers) {
+      try {
+        if (await prepareLibrarySticker(sticker)) stickersChanged = true;
+      } catch {
+        /* Leave a sticker that cannot be downloaded; export will skip drawing it safely. */
+      }
+    }
+    if (stickersChanged) await persistStickerLibrary();
     const creditList = $("soundCreditList");
     for (const sound of LIBRARY_SOUNDS) {
       const item = document.createElement("li");
