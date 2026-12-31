@@ -203,8 +203,8 @@ export const MAX_TRACKS_PER_KIND = 5;
 export const SNAP_PX = 9;
 export const TRANSITION_SEC = 0.4;
 export const HISTORY_LIMIT = 32;
-// Bump by one minor step on every published update (v3.12, v3.13, ...).
-export const APP_VERSION = "v3.11";
+// Bump by one on every published update (v1.14, v1.15, ...). Stay below 2.0 until Victor says otherwise.
+export const APP_VERSION = "v1.13";
 export const RUN_POSE_MIN = 2;
 export const RUN_POSE_MAX = 6;
 export const RUN_SPEED_FRAMES: Record<RunSpeed, number> = {
