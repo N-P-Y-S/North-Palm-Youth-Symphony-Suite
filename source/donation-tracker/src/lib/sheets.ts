@@ -1,4 +1,5 @@
-import type { DonationForm, DonationRecord, SavedDonationRef } from "./types";
+import type { DonationForm, DonationRecord, PaymentType, SavedDonationRef } from "./types";
+import { PAYMENT_TYPES } from "./types";
 import { formatAmountPlain, formatDateMDY, toISODate } from "./format";
 
 export const EXPECTED_SHEET_TITLE = "NPYS GROK BOT OFFICE ADMINISTRATOR";
@@ -195,6 +196,22 @@ export function formToRecord(form: DonationForm, timestamp?: string): DonationRe
     paymentType: form.paymentType,
     description: form.description.trim(),
     local: true,
+  };
+}
+
+export function recordToForm(record: DonationRecord): DonationForm {
+  const payment = PAYMENT_TYPES.includes(record.paymentType as PaymentType)
+    ? (record.paymentType as PaymentType)
+    : "Other";
+  return {
+    donorName: record.donorName,
+    address: record.address,
+    phone: record.phone,
+    email: record.email,
+    date: toISODate(record.date) || record.date,
+    amount: record.amount,
+    paymentType: payment,
+    description: record.description,
   };
 }
 

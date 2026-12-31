@@ -514,6 +514,101 @@ a.icon-btn {
   padding-bottom: 8px;
 }
 
+.donor-toolbar {
+  margin-bottom: 8px;
+}
+
+.donor-toolbar .search {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.donor-toolbar .small-btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+@media (max-width: 420px) {
+  .donor-toolbar {
+    flex-wrap: wrap;
+  }
+
+  .donor-toolbar .search {
+    flex: 1 1 100%;
+  }
+
+  .donor-toolbar .small-btn {
+    width: 100%;
+  }
+}
+
+.donor-status {
+  margin-bottom: 10px;
+}
+
+.donor-selected {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--paper);
+}
+
+.donor-picker-list {
+  display: grid;
+  gap: 8px;
+  max-height: 280px;
+  overflow: auto;
+  padding-right: 2px;
+}
+
+.donor-pick-btn {
+  width: 100%;
+  text-align: left;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 12px;
+  color: inherit;
+  min-height: var(--tap);
+}
+
+.donor-pick-btn.selected {
+  border-color: var(--royal);
+  box-shadow: 0 0 0 3px rgba(46, 102, 173, 0.18);
+}
+
+.past-donations {
+  margin-top: 14px;
+}
+
+.past-donations h3 {
+  font-family: Cinzel, "Times New Roman", serif;
+  letter-spacing: 0.04em;
+  font-size: 0.98rem;
+  color: var(--royal-deep);
+  margin: 0 0 8px;
+}
+
+[data-theme="dark"] .past-donations h3 {
+  color: #e8d48b;
+}
+
+.past-donation-card {
+  box-shadow: none;
+}
+
+.past-donation-toggle {
+  all: unset;
+  display: block;
+  width: 100%;
+  cursor: pointer;
+}
+
 .donation-card {
   width: 100%;
   text-align: left;
