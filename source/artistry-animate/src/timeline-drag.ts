@@ -12,7 +12,7 @@ export function snapThresholdSeconds(snapPx: number, pxPerSec: number): number {
 
 export function tracksCompatible(fromKind: string, toKind: string): boolean {
   if (fromKind === "character") return toKind === "character";
-  if (fromKind === "voice" || fromKind === "sfx") return toKind === fromKind;
+  if (fromKind === "voice" || fromKind === "sfx") return toKind === "voice" || toKind === "sfx";
   if (fromKind === "prop") return toKind === "prop";
   if (fromKind === "text") return toKind === "text";
   return false;

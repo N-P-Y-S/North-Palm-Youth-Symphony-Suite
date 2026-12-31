@@ -4,6 +4,7 @@ import { mouthIndexFor as pickMouthIndex } from "./lipsync";
 import { preparedMouthBody, preparedMouthShape } from "./mouth-cover";
 import { drawMouthInRegion } from "./mouth-layout";
 import { clipPoseTransform, runIsActive, runPoseIndex } from "./run";
+import { volumeAt } from "./volume";
 import { mouthlessRunPose } from "./run-mouth";
 import type { Asset, CameraState, Clip, MouthRig, Project, Track, Transform, TransitionKind } from "./types";
 import { TRANSITION_SEC } from "./types";
@@ -200,7 +201,8 @@ export function clipOpacity(track: Track, clip: Clip, time: number): number {
 }
 
 export function clipAudioGain(track: Track, clip: Clip, time: number): number {
-  return clipOpacity(track, clip, time);
+  const local = Math.min(clip.duration, Math.max(0, time - clip.start));
+  return clipOpacity(track, clip, time) * volumeAt(clip, local);
 }
 
 function clipDrawWindow(track: Track, clip: Clip): { start: number; end: number } {

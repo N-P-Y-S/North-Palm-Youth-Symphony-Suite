@@ -17,6 +17,7 @@ import { hexToHsv, hsvToHex, paintColorWheel, pickWheelColor } from "./color-whe
 import { removeImageBackground } from "./background-remove";
 import { DrawingPad } from "./drawing";
 import { snapThresholdSeconds, timelineDragDeltaSeconds, tracksCompatible } from "./timeline-drag";
+import { clampVolume, resetVolume, upsertVolumeKeyframe, volumeAt, volumeKeysOf } from "./volume";
 import { exportProjectFrame, exportProjectVideo } from "./export";
 import { prepareLibrarySticker, prepareProjectMedia } from "./sticker-media";
 import { clipAtTrackTime, nextTrackStop, trackNavStops } from "./timeline-nav";
@@ -237,6 +238,13 @@ export function startApp(): void {
   const mic = new MicMeter();
   let recorder: MediaRecorder | null = null;
   let recordedChunks: Blob[] = [];
+  let pendingRecording: SoundtrackItem | null = null;
+  let pendingTab: string | null = null;
+  let selectedVolumeT: number | null = null;
+  let saveRecordingStep: "where" | "folder" = "where";
+  let saveRecordingTarget: "soundtrack" | "sounds" = "soundtrack";
+  let pendingTrackPick: { name: string; src: string; duration: number; soundtrackId?: string; sfxId?: Clip["sfxId"]; customSfxId?: string } | null = null;
+  let pendingSoundDelete: { kind: "soundtrack" | "sfx"; id: string } | null = null;
   let previewAudio: HTMLAudioElement | null = null;
   let previewingSoundId: string | null = null;
   let deviceSounds: CustomSfx[] = [];
@@ -268,7 +276,7 @@ export function startApp(): void {
 
   const timelineDrag = {
     clipId: "" as string,
-    mode: "" as "" | "move" | "start" | "end" | "scrub" | "key",
+    mode: "" as "" | "move" | "start" | "end" | "scrub" | "key" | "volume",
     startX: 0,
     origStart: 0,
     origDuration: 0,
@@ -299,6 +307,23 @@ export function startApp(): void {
 
   function duration(): number {
     return projectDuration(project);
+  }
+
+  function showVolumeLabel(volume: number, clientX: number, clientY: number): void {
+    let label = document.getElementById("volumeDragLabel");
+    if (!label) {
+      label = document.createElement("div");
+      label.id = "volumeDragLabel";
+      label.className = "volume-drag-label";
+      document.body.append(label);
+    }
+    label.textContent = `${Math.round(volume * 100)}%`;
+    label.style.left = `${clientX + 12}px`;
+    label.style.top = `${clientY - 18}px`;
+  }
+
+  function hideVolumeLabel(): void {
+    document.getElementById("volumeDragLabel")?.remove();
   }
 
   function toast(message: string): void {
@@ -603,6 +628,9 @@ export function startApp(): void {
     if (track.kind === "camera") return (clip.cameraKeyframes ?? []).map((key) => ({ t: key.t, interp: key.interp }));
     if (track.kind === "character" || track.kind === "prop" || track.kind === "text") {
       return clip.keyframes.map((key) => ({ t: key.t, interp: key.interp }));
+    }
+    if (track.kind === "voice" || track.kind === "sfx") {
+      return volumeKeysOf(clip).map((key) => ({ t: key.t, interp: "smooth" as const }));
     }
     return [];
   }
@@ -1154,7 +1182,15 @@ export function startApp(): void {
     add.title = "Add";
     add.setAttribute("aria-label", `Add ${sound.name}`);
     add.dataset.testid = `add-sfx-${sound.id}`;
-    add.addEventListener("click", () => addLibrarySound(sound));
+    add.addEventListener("click", () => {
+      openAudioTrackPicker({
+        name: sound.name,
+        src: sound.src,
+        duration: sound.duration,
+        sfxId: sound.custom ? "custom" : (sound.id as Clip["sfxId"]),
+        customSfxId: sound.custom ? sound.id : undefined,
+      });
+    });
     actions.append(preview, add);
     const nameScroll = makeScrollName(sound.name, "sfx-name", row);
     nameScroll.addEventListener("pointerdown", () => {
@@ -1205,13 +1241,21 @@ export function startApp(): void {
     return row;
   }
 
-  function addLibrarySound(sound: { id: string; name: string; src: string; duration: number; custom: boolean }, start = time): void {
+  function addLibrarySound(sound: { id: string; name: string; src: string; duration: number; custom: boolean }, start = time, track?: Track): void {
     if (sound.custom) {
       const custom = deviceSounds.find((item) => item.id === sound.id);
       if (custom && !project.customSfx.some((item) => item.id === custom.id)) {
         project.customSfx.push({ ...custom });
       }
+      if (track) {
+        addAudioClipToTrack(track, { name: sound.name, src: sound.src, duration: sound.duration, sfxId: "custom", customSfxId: sound.id }, start);
+        return;
+      }
       addSfx("custom", sound.name, sound.src, sound.duration, sound.id, start);
+      return;
+    }
+    if (track) {
+      addAudioClipToTrack(track, { name: sound.name, src: sound.src, duration: sound.duration, sfxId: sound.id as Clip["sfxId"] }, start);
       return;
     }
     addSfx(sound.id, sound.name, sound.src, sound.duration, undefined, start);
@@ -1593,8 +1637,52 @@ export function startApp(): void {
     $("stickerEditModal").classList.remove("hidden");
   }
 
+  function renderPendingRecording(): void {
+    const card = $("pendingRecording");
+    card.replaceChildren();
+    if (!pendingRecording) {
+      card.classList.add("hidden");
+      return;
+    }
+    card.classList.remove("hidden");
+    const name = document.createElement("strong");
+    name.textContent = pendingRecording.name;
+    const save = document.createElement("button");
+    save.type = "button";
+    save.className = "save-action save-to-btn";
+    save.textContent = "Save to…";
+    save.dataset.testid = "save-recording";
+    save.addEventListener("click", () => openSaveRecordingModal());
+    const hint = document.createElement("span");
+    hint.className = "hint";
+    hint.textContent = `${pendingRecording.duration.toFixed(1)}s · not saved yet`;
+    const previewRow = document.createElement("div");
+    previewRow.className = "row preview-row";
+    const preview = document.createElement("button");
+    preview.type = "button";
+    preview.textContent = "Preview";
+    preview.dataset.testid = "preview-pending-recording";
+    preview.addEventListener("click", () => playSrc(pendingRecording!.src));
+    const stop = document.createElement("button");
+    stop.type = "button";
+    stop.textContent = "Stop";
+    stop.dataset.testid = "stop-pending-recording";
+    stop.addEventListener("click", () => stopPreview());
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "Delete";
+    remove.dataset.testid = "delete-pending-recording";
+    remove.addEventListener("click", () => {
+      pendingRecording = null;
+      renderPendingRecording();
+    });
+    previewRow.append(preview, stop, remove);
+    card.append(name, save, hint, previewRow);
+  }
+
   function renderSoundtrack(): void {
     const saved = capturePanelScroll();
+    renderPendingRecording();
     const list = $("soundtrackList");
     list.innerHTML = "";
     if (project.soundtrack.length === 0) {
@@ -1610,20 +1698,12 @@ export function startApp(): void {
       card.className = "sound-card";
       card.draggable = true;
       card.dataset.testid = `soundtrack-${item.name}`;
-      card.innerHTML = `<strong>${item.name}</strong>`;
-      if (item.kind === "voice") {
-        const save = document.createElement("button");
-        save.type = "button";
-        save.textContent = "Save";
-        save.dataset.testid = "save-soundtrack";
-        save.addEventListener("click", () => {
-          void saveSoundtrackFile(item);
-        });
-        card.append(save);
-      }
+      const name = document.createElement("strong");
+      name.textContent = item.name;
+      card.append(name);
       const hint = document.createElement("span");
       hint.className = "hint";
-      hint.textContent = `${item.duration.toFixed(1)}s · drag onto the timeline`;
+      hint.textContent = `${item.duration.toFixed(1)}s${item.folder ? ` · ${item.folder}` : ""} · drag onto an audio track`;
       card.append(hint);
       const previewRow = document.createElement("div");
       previewRow.className = "row preview-row";
@@ -1632,21 +1712,30 @@ export function startApp(): void {
       preview.textContent = "Preview";
       preview.dataset.testid = "preview-soundtrack";
       preview.addEventListener("click", () => playSrc(item.src));
-      previewRow.append(preview);
-      if (item.kind === "voice") {
-        const stop = document.createElement("button");
-        stop.type = "button";
-        stop.textContent = "Stop";
-        stop.dataset.testid = "stop-soundtrack";
-        stop.addEventListener("click", () => stopPreview());
-        previewRow.append(stop);
-      }
+      const stop = document.createElement("button");
+      stop.type = "button";
+      stop.textContent = "Stop";
+      stop.dataset.testid = "stop-soundtrack";
+      stop.addEventListener("click", () => stopPreview());
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.textContent = "Delete";
+      remove.dataset.testid = "delete-soundtrack";
+      remove.addEventListener("click", () => askDeleteSound("soundtrack", item.id, item.name));
+      previewRow.append(preview, stop, remove);
       const add = document.createElement("button");
       add.type = "button";
       add.className = "primary";
-      add.textContent = "Add into animation";
+      add.textContent = "Add into animation timeline";
       add.dataset.testid = "add-soundtrack";
-      add.addEventListener("click", () => addSoundtrackClip(item));
+      add.addEventListener("click", () => {
+        openAudioTrackPicker({
+          name: item.name,
+          src: item.src,
+          duration: item.duration,
+          soundtrackId: item.id,
+        });
+      });
       const row = document.createElement("div");
       row.className = "row";
       row.append(add);
@@ -1694,33 +1783,6 @@ export function startApp(): void {
     previewAudio = null;
   }
 
-  function audioExtension(mime: string, src: string): string {
-    const type = mime.toLowerCase();
-    if (type.includes("webm")) return "webm";
-    if (type.includes("mp4") || type.includes("m4a") || type.includes("aac")) return "m4a";
-    if (type.includes("mpeg") || type.includes("mp3")) return "mp3";
-    if (type.includes("wav")) return "wav";
-    if (type.includes("ogg")) return "ogg";
-    const dataMatch = /^data:([^;,]+)/i.exec(src);
-    if (dataMatch) return audioExtension(dataMatch[1] ?? "", "");
-    return "webm";
-  }
-
-  function soundtrackFileName(name: string, ext: string): string {
-    const base = name.replace(/\.[a-z0-9]+$/i, "").replace(/[^\w\-]+/g, "_").replace(/^_+|_+$/g, "") || "voice";
-    return `${base}.${ext}`;
-  }
-
-  async function saveSoundtrackFile(item: SoundtrackItem): Promise<void> {
-    try {
-      const response = await fetch(item.src);
-      const blob = await response.blob();
-      downloadBlob(blob, soundtrackFileName(item.name, audioExtension(blob.type, item.src)));
-    } catch {
-      toast("Could not save that recording");
-    }
-  }
-
   function addSfx(id: Clip["sfxId"], name: string, audioSrc?: string, audioDuration?: number, customSfxId?: string, start = time): void {
     const track = targetTrack("sfx");
     if (track.locked) {
@@ -1745,8 +1807,15 @@ export function startApp(): void {
     renderAll();
   }
 
-  function addSoundtrackClip(item: SoundtrackItem, start = time): void {
-    const track = targetTrack("voice");
+  function audioTracks(): Track[] {
+    return project.tracks.filter((track) => track.kind === "voice" || track.kind === "sfx");
+  }
+
+  function addAudioClipToTrack(
+    track: Track,
+    item: { name: string; src: string; duration: number; soundtrackId?: string; sfxId?: Clip["sfxId"]; customSfxId?: string },
+    start = time,
+  ): void {
     if (track.locked) {
       toast("Unlock the track to add clips");
       return;
@@ -1758,7 +1827,9 @@ export function startApp(): void {
       duration: item.duration,
       audioSrc: item.src,
       audioDuration: item.duration,
-      soundtrackId: item.id,
+      soundtrackId: item.soundtrackId,
+      sfxId: item.sfxId,
+      customSfxId: item.customSfxId,
       transform: defaultTransform(project),
     });
     track.clips.push(clip);
@@ -1766,6 +1837,137 @@ export function startApp(): void {
     selectedTrackId = track.id;
     markDirty();
     renderAll();
+  }
+
+  function addSoundtrackClip(item: SoundtrackItem, start = time, track?: Track): void {
+    addAudioClipToTrack(track ?? targetTrack("voice"), {
+      name: item.name,
+      src: item.src,
+      duration: item.duration,
+      soundtrackId: item.id,
+    }, start);
+  }
+
+  function openAudioTrackPicker(item: { name: string; src: string; duration: number; soundtrackId?: string; sfxId?: Clip["sfxId"]; customSfxId?: string }): void {
+    pendingTrackPick = item;
+    const box = $("audioTrackChoices");
+    box.replaceChildren();
+    for (const track of audioTracks()) {
+      const choice = document.createElement("button");
+      choice.type = "button";
+      choice.textContent = track.name;
+      choice.dataset.testid = `audio-track-${track.id}`;
+      choice.addEventListener("click", () => {
+        $("audioTrackModal").classList.add("hidden");
+        if (pendingTrackPick) addAudioClipToTrack(track, pendingTrackPick);
+        pendingTrackPick = null;
+      });
+      box.append(choice);
+    }
+    $("audioTrackModal").classList.remove("hidden");
+  }
+
+  function askDeleteSound(kind: "soundtrack" | "sfx", id: string, name: string): void {
+    pendingSoundDelete = { kind, id };
+    $("deleteSoundText").textContent = `Delete “${name}”?`;
+    $("deleteSoundModal").classList.remove("hidden");
+  }
+
+  function soundtrackFolderNames(): string[] {
+    const names = ["Soundtrack", ...(project.soundtrackFolders ?? [])];
+    for (const item of project.soundtrack) {
+      if (item.folder && !names.includes(item.folder)) names.push(item.folder);
+    }
+    return names;
+  }
+
+  function openSaveRecordingModal(): void {
+    saveRecordingStep = "where";
+    renderSaveRecordingChoices();
+    $("saveRecordingModal").classList.remove("hidden");
+  }
+
+  function renderSaveRecordingChoices(): void {
+    const box = $("saveRecordingChoices");
+    box.replaceChildren();
+    $("saveRecordingNewWrap").classList.add("hidden");
+    $("saveRecordingTitle").textContent = saveRecordingStep === "where" ? "Save to…" : "Choose a folder";
+    if (saveRecordingStep === "where") {
+      for (const [id, label] of [["soundtrack", "Soundtrack"], ["sounds", "Sounds"]] as const) {
+        const choice = document.createElement("button");
+        choice.type = "button";
+        choice.textContent = label;
+        choice.dataset.testid = `save-recording-${id}`;
+        choice.addEventListener("click", () => {
+          saveRecordingTarget = id;
+          saveRecordingStep = "folder";
+          renderSaveRecordingChoices();
+        });
+        box.append(choice);
+      }
+      return;
+    }
+    const folders = saveRecordingTarget === "soundtrack" ? soundtrackFolderNames() : allSoundCategories();
+    for (const folder of folders) {
+      const choice = document.createElement("button");
+      choice.type = "button";
+      choice.textContent = folder;
+      choice.dataset.testid = `save-recording-folder-${folder}`;
+      choice.addEventListener("click", () => void commitPendingRecording(folder));
+      box.append(choice);
+    }
+    const add = document.createElement("button");
+    add.type = "button";
+    add.textContent = "+ New folder";
+    add.dataset.testid = "save-recording-new-folder";
+    add.addEventListener("click", () => {
+      $("saveRecordingNewWrap").classList.remove("hidden");
+      input("saveRecordingNewName").focus();
+    });
+    const create = document.createElement("button");
+    create.type = "button";
+    create.className = "save-action hidden";
+    create.textContent = "Save in new folder";
+    create.dataset.testid = "save-recording-create-folder";
+    create.addEventListener("click", () => void commitPendingRecording("__new__"));
+    add.addEventListener("click", () => create.classList.remove("hidden"));
+    box.append(add, create);
+  }
+
+  async function commitPendingRecording(folder: string): Promise<void> {
+    if (!pendingRecording) return;
+    const name = input("saveRecordingNewName").value.trim();
+    const targetFolder = folder === "__new__" ? name : folder;
+    if (!targetFolder) return;
+    pushHistory();
+    if (saveRecordingTarget === "soundtrack") {
+      if (targetFolder !== "Soundtrack") {
+        const folders = project.soundtrackFolders ?? [];
+        if (!folders.includes(targetFolder)) project.soundtrackFolders = [...folders, targetFolder];
+      }
+      project.soundtrack.push({ ...pendingRecording, folder: targetFolder });
+    } else {
+      if (targetFolder !== MY_SOUNDS && !deviceCategories.includes(targetFolder) && !SOUND_CATEGORIES.some((item) => item.name === targetFolder)) {
+        deviceCategories.push(targetFolder);
+      }
+      const sound: CustomSfx = {
+        id: uid("sfx"),
+        name: pendingRecording.name,
+        src: pendingRecording.src,
+        duration: pendingRecording.duration,
+        category: targetFolder,
+      };
+      deviceSounds.push(sound);
+      project.customSfx.push({ ...sound });
+      project.customCategories = [...deviceCategories];
+      await persistSoundLibrary();
+    }
+    pendingRecording = null;
+    $("saveRecordingModal").classList.add("hidden");
+    input("saveRecordingNewName").value = "";
+    markDirty();
+    renderSoundtrack();
+    renderSfx();
   }
 
   function placeAssetAt(asset: Asset, x?: number, y?: number): void {
@@ -2006,6 +2208,47 @@ export function startApp(): void {
     timeline.title = text;
   }
 
+  function volumeDotPoint(keyT: number, volume: number, x: number, y: number): { x: number; y: number } {
+    const top = y + 8;
+    const bottom = y + ROW_H - 8;
+    return {
+      x: x + keyT * pxPerSec,
+      y: bottom - (clampVolume(volume) / 1.5) * (bottom - top),
+    };
+  }
+
+  function paintVolumeLine(ctx: CanvasRenderingContext2D, clip: Clip, x: number, y: number, w: number): void {
+    const keys = volumeKeysOf(clip);
+    ctx.save();
+    ctx.strokeStyle = "rgba(255,255,255,0.9)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    if (keys.length === 0) {
+      const point = volumeDotPoint(0, 1, x, y);
+      ctx.moveTo(x + 4, point.y);
+      ctx.lineTo(x + w - 4, point.y);
+    } else if (keys.length === 1) {
+      const point = volumeDotPoint(keys[0]!.t, keys[0]!.volume, x, y);
+      ctx.moveTo(x + 4, point.y);
+      ctx.lineTo(x + w - 4, point.y);
+    } else {
+      keys.forEach((key, index) => {
+        const point = volumeDotPoint(key.t, key.volume, x, y);
+        if (index === 0) ctx.moveTo(point.x, point.y);
+        else ctx.lineTo(point.x, point.y);
+      });
+    }
+    ctx.stroke();
+    for (const key of keys) {
+      const point = volumeDotPoint(key.t, key.volume, x, y);
+      ctx.fillStyle = selectedClipId === clip.id && selectedVolumeT != null && Math.abs(selectedVolumeT - key.t) < 1 / 48 ? "#fff4c2" : "#ffe08a";
+      ctx.beginPath();
+      ctx.arc(point.x, point.y, 5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   function clipColor(track: Track, selected: boolean): string {
     if (selected) return "#1f6feb";
     if (track.kind === "sfx") return "#2f9e62";
@@ -2086,16 +2329,19 @@ export function startApp(): void {
         ctx.fillStyle = "#fff";
         const runTag = clip.run?.enabled ? " ▶" : "";
         ctx.fillText(`${clip.name}${runTag}`, x + 10, y + 24, w - 18);
-        for (const key of clipKeys(track, clip)) {
-          const kx = x + key.t * pxPerSec;
-          ctx.fillStyle = "#ffe08a";
-          ctx.beginPath();
-          ctx.moveTo(kx, y + 8);
-          ctx.lineTo(kx + 5, y + 14);
-          ctx.lineTo(kx, y + 20);
-          ctx.lineTo(kx - 5, y + 14);
-          ctx.closePath();
-          ctx.fill();
+        if (track.kind === "voice" || track.kind === "sfx") paintVolumeLine(ctx, clip, x, y, w);
+        else {
+          for (const key of clipKeys(track, clip)) {
+            const kx = x + key.t * pxPerSec;
+            ctx.fillStyle = "#ffe08a";
+            ctx.beginPath();
+            ctx.moveTo(kx, y + 8);
+            ctx.lineTo(kx + 5, y + 14);
+            ctx.lineTo(kx, y + 20);
+            ctx.lineTo(kx - 5, y + 14);
+            ctx.closePath();
+            ctx.fill();
+          }
         }
         if (clip.id === selectedClipId) {
           ctx.fillStyle = "#ffffff";
@@ -2377,10 +2623,17 @@ export function startApp(): void {
     for (const clip of [...track.clips].reverse()) {
       const cx = LABEL_W + clip.start * pxPerSec;
       const cw = Math.max(16, clip.duration * pxPerSec);
-      for (const key of clipKeys(track, clip)) {
-        const kx = cx + key.t * pxPerSec;
-        if (Math.abs(x - kx) <= 8 && y >= HEADER_H + index * ROW_H && y <= HEADER_H + (index + 1) * ROW_H) {
-          return { clip, track, edge: "", keyT: key.t };
+      if (track.kind === "voice" || track.kind === "sfx") {
+        for (const key of volumeKeysOf(clip)) {
+          const point = volumeDotPoint(key.t, key.volume, cx, HEADER_H + index * ROW_H);
+          if (Math.hypot(x - point.x, y - point.y) <= 9) return { clip, track, edge: "", keyT: key.t };
+        }
+      } else {
+        for (const key of clipKeys(track, clip)) {
+          const kx = cx + key.t * pxPerSec;
+          if (Math.abs(x - kx) <= 8 && y >= HEADER_H + index * ROW_H && y <= HEADER_H + (index + 1) * ROW_H) {
+            return { clip, track, edge: "", keyT: key.t };
+          }
         }
       }
       if (x >= cx && x <= cx + cw) return { clip, track, edge: "", keyT: null };
@@ -2447,9 +2700,11 @@ export function startApp(): void {
     const dest = project.tracks[Math.floor((y - HEADER_H) / ROW_H)];
     if (!dest || dest.id === hit.track.id || dest.locked) return;
     if (!tracksCompatible(hit.track.kind, dest.kind)) return;
+    const leftSoundtrack = hit.track.kind === "voice" && dest.kind !== "voice";
     hit.track.clips = hit.track.clips.filter((clip) => clip.id !== hit.clip.id);
     dest.clips.push(hit.clip);
     selectedTrackId = dest.id;
+    if (leftSoundtrack) toast("Lip sync only follows Soundtrack rows");
   }
 
   function addKeyframeAtPlayhead(): void {
@@ -2469,6 +2724,9 @@ export function startApp(): void {
     pushHistory();
     if (hit.track.kind === "camera") {
       upsertCameraKeyframe(hit.clip, time, cameraAtClip(hit.clip, time), "snap");
+    } else if (hit.track.kind === "voice" || hit.track.kind === "sfx") {
+      upsertVolumeKeyframe(hit.clip, time - hit.clip.start, volumeAt(hit.clip, time - hit.clip.start));
+      selectedVolumeT = time - hit.clip.start;
     } else {
       upsertTransformKeyframe(hit.clip, time, transformAt(hit.clip, time), "snap");
     }
@@ -2483,6 +2741,10 @@ export function startApp(): void {
     pushHistory();
     if (hit.track.kind === "camera") {
       hit.clip.cameraKeyframes = (hit.clip.cameraKeyframes ?? []).filter((key) => Math.abs(key.t - local) > 1 / 48);
+    } else if (hit.track.kind === "voice" || hit.track.kind === "sfx") {
+      const target = selectedVolumeT ?? local;
+      hit.clip.volumeKeys = volumeKeysOf(hit.clip).filter((key) => Math.abs(key.t - target) > 1 / 48);
+      selectedVolumeT = null;
     } else {
       hit.clip.keyframes = hit.clip.keyframes.filter((key) => Math.abs(key.t - local) > 1 / 48);
       if (hit.clip.keyframes.length === 0) {
@@ -2770,6 +3032,23 @@ export function startApp(): void {
       const asset = project.assets.find((item) => item.id === hit.clip.assetId);
       if (asset && (asset.kind === "pose" || asset.kind === "prop" || asset.kind === "mouth")) openStudio(asset);
       else toast("This drawing cannot be edited here");
+      return;
+    }
+    if (action === "add-volume") {
+      const local = Math.min(hit.clip.duration, Math.max(0, time - hit.clip.start));
+      pushHistory();
+      upsertVolumeKeyframe(hit.clip, local, volumeAt(hit.clip, local));
+      selectedVolumeT = local;
+      markDirty();
+      renderAll();
+      return;
+    }
+    if (action === "reset-volume") {
+      pushHistory();
+      resetVolume(hit.clip);
+      selectedVolumeT = null;
+      markDirty();
+      renderAll();
       return;
     }
     if (action === "duplicate") {
@@ -3345,7 +3624,8 @@ export function startApp(): void {
       }
       const hit = timelineHit(event);
       const edgeHit = Boolean(hit.clip && hit.track && hit.edge);
-      if (!edgeHit && (y < HEADER_H || nearPlayhead(x) || inLabelColumn(x))) {
+      const volumeHit = Boolean(hit.keyT != null && hit.track && (hit.track.kind === "voice" || hit.track.kind === "sfx"));
+      if (!edgeHit && !volumeHit && (y < HEADER_H || nearPlayhead(x) || inLabelColumn(x))) {
         timelineDrag.mode = "scrub";
         timelineDrag.moved = false;
         time = clamp((Math.max(x, labelScrollX() + LABEL_W) - LABEL_W) / pxPerSec, 0, duration());
@@ -3359,6 +3639,16 @@ export function startApp(): void {
         if (hit.track.kind === "camera") {
           cameraMode = true;
           $("btnCameraMode").classList.add("active");
+        }
+        if (hit.keyT != null && (hit.track.kind === "voice" || hit.track.kind === "sfx")) {
+          timelineDrag.mode = "volume";
+          timelineDrag.clipId = hit.clip.id;
+          timelineDrag.origKeyT = hit.keyT;
+          selectedVolumeT = hit.keyT;
+          timelineDrag.moved = false;
+          timelineDrag.historyPushed = false;
+          renderAll();
+          return;
         }
         if (hit.keyT != null) {
           timelineDrag.mode = "key";
@@ -3440,6 +3730,22 @@ export function startApp(): void {
         trimClipEnd(hit.clip, hit.track, end, timelineDrag.origStart, timelineDrag.origDuration, maxDur);
         if (hit.clip.run?.enabled) syncTouchingStarts(hit.track);
       }
+      if (timelineDrag.mode === "volume") {
+        const { y } = canvasXY(event);
+        const row = HEADER_H + project.tracks.findIndex((track) => track.id === hit.track.id) * ROW_H;
+        const top = row + 8;
+        const bottom = row + ROW_H - 8;
+        const volume = clampVolume(((bottom - y) / Math.max(1, bottom - top)) * 1.5);
+        const keys = volumeKeysOf(hit.clip);
+        const key = keys.find((item) => Math.abs(item.t - timelineDrag.origKeyT) < 1 / 48);
+        if (key) key.volume = volume;
+        hit.clip.volumeKeys = keys;
+        selectedVolumeT = timelineDrag.origKeyT;
+        showVolumeLabel(volume, event.clientX, event.clientY);
+        markDirty(false);
+        renderTimeline();
+        return;
+      }
       if (timelineDrag.mode === "key") {
         const nextLocal = clamp(snapTime(hit.clip.start + timelineDrag.origKeyT + dx, hit.clip.id) - hit.clip.start, 0, hit.clip.duration);
         if (hit.track.kind === "camera") {
@@ -3478,6 +3784,7 @@ export function startApp(): void {
       timelineDrag.moved = false;
       timelineDrag.historyPushed = false;
       timelineDrag.seamClip = null;
+      hideVolumeLabel();
       renderTimeline();
     };
     timeline.addEventListener("pointerup", end);
@@ -3495,19 +3802,24 @@ export function startApp(): void {
       const sfxId = event.dataTransfer?.getData("text/sfx-id");
       if (sfxId) {
         const custom = event.dataTransfer?.getData("text/sfx-custom") === "1";
+        const y = ((event.clientY - rect.top) / rect.height) * timelineCssHeight;
+        const track = y >= HEADER_H ? project.tracks[Math.floor((y - HEADER_H) / ROW_H)] : undefined;
+        const audioTrack = track && (track.kind === "voice" || track.kind === "sfx") ? track : undefined;
         if (custom) {
           const sound = deviceSounds.find((entry) => entry.id === sfxId);
-          if (sound) addLibrarySound({ id: sound.id, name: sound.name, src: sound.src, duration: sound.duration, custom: true }, at);
+          if (sound) addLibrarySound({ id: sound.id, name: sound.name, src: sound.src, duration: sound.duration, custom: true }, at, audioTrack);
           return;
         }
         const sound = librarySound(sfxId);
-        if (sound) addLibrarySound({ id: sound.id, name: sound.name, src: soundFileUrl(sound.file), duration: sound.duration, custom: false }, at);
+        if (sound) addLibrarySound({ id: sound.id, name: sound.name, src: soundFileUrl(sound.file), duration: sound.duration, custom: false }, at, audioTrack);
         return;
       }
       const id = event.dataTransfer?.getData("text/soundtrack-id");
       const item = project.soundtrack.find((entry) => entry.id === id);
       if (!item) return;
-      addSoundtrackClip(item, at);
+      const y = ((event.clientY - rect.top) / rect.height) * timelineCssHeight;
+      const track = y >= HEADER_H ? project.tracks[Math.floor((y - HEADER_H) / ROW_H)] : undefined;
+      addSoundtrackClip(item, at, track && (track.kind === "voice" || track.kind === "sfx") ? track : undefined);
     });
     $("timelineScroll").addEventListener("scroll", () => {
       closeItemMenu();
@@ -4200,19 +4512,16 @@ export function startApp(): void {
       const src = await readFileAsDataUrl(new File([blob], "voice.webm", { type: blob.type }));
       const buffer = await decodeAudio(audioCtx, src);
       setAudioBuffer(src, buffer);
-      pushHistory();
-      const item: SoundtrackItem = {
+      pendingRecording = {
         id: uid("snd"),
         name: input("soundtrackName").value.trim() || `Voice ${project.soundtrack.length + 1}`,
         src,
         duration: buffer.duration,
         kind: "voice",
       };
-      project.soundtrack.push(item);
       $("micStatus").textContent = "Mic idle";
       ($("micMeter") as HTMLElement).style.width = "0";
       button("btnStopRecord").disabled = true;
-      markDirty();
       renderSoundtrack();
     });
     input("soundtrackUpload").addEventListener("change", async () => {
@@ -4841,16 +5150,69 @@ export function startApp(): void {
     });
   }
 
+  function switchEditorTab(name: string): void {
+    document.querySelectorAll(".tab").forEach((el) => el.classList.remove("active"));
+    document.querySelectorAll(".tab-panel").forEach((el) => el.classList.remove("active"));
+    document.querySelector(`.tab[data-tab="${name}"]`)?.classList.add("active");
+    document.querySelector(`.tab-panel[data-panel="${name}"]`)?.classList.add("active");
+    if (name === "draw") openStudio();
+    requestAnimationFrame(() => syncAllScrollSliders());
+  }
+
   function bindChrome(): void {
     document.querySelectorAll<HTMLButtonElement>(".tab").forEach((tab) => {
       tab.addEventListener("click", () => {
-        document.querySelectorAll(".tab").forEach((el) => el.classList.remove("active"));
-        document.querySelectorAll(".tab-panel").forEach((el) => el.classList.remove("active"));
-        tab.classList.add("active");
-        document.querySelector(`.tab-panel[data-panel="${tab.dataset.tab}"]`)?.classList.add("active");
-        if (tab.dataset.tab === "draw") openStudio();
-        requestAnimationFrame(() => syncAllScrollSliders());
+        if (pendingRecording && tab.dataset.tab !== "soundtrack") {
+          pendingTab = tab.dataset.tab ?? null;
+          $("unsavedRecordingModal").classList.remove("hidden");
+          return;
+        }
+        switchEditorTab(tab.dataset.tab ?? "library");
       });
+    });
+    $("unsavedRecordingSave").addEventListener("click", () => {
+      $("unsavedRecordingModal").classList.add("hidden");
+      openSaveRecordingModal();
+    });
+    $("unsavedRecordingDiscard").addEventListener("click", () => {
+      pendingRecording = null;
+      $("unsavedRecordingModal").classList.add("hidden");
+      renderPendingRecording();
+      if (pendingTab) switchEditorTab(pendingTab);
+      pendingTab = null;
+    });
+    $("unsavedRecordingCancel").addEventListener("click", () => {
+      pendingTab = null;
+      $("unsavedRecordingModal").classList.add("hidden");
+    });
+    $("saveRecordingCancel").addEventListener("click", () => $("saveRecordingModal").classList.add("hidden"));
+    input("saveRecordingNewName").addEventListener("keydown", (event) => {
+      if (event.key === "Enter") void commitPendingRecording("__new__");
+    });
+    $("audioTrackCancel").addEventListener("click", () => {
+      pendingTrackPick = null;
+      $("audioTrackModal").classList.add("hidden");
+    });
+    $("deleteSoundNo").addEventListener("click", () => {
+      pendingSoundDelete = null;
+      $("deleteSoundModal").classList.add("hidden");
+    });
+    $("deleteSoundYes").addEventListener("click", async () => {
+      const target = pendingSoundDelete;
+      pendingSoundDelete = null;
+      $("deleteSoundModal").classList.add("hidden");
+      if (!target) return;
+      pushHistory();
+      if (target.kind === "soundtrack") {
+        project.soundtrack = project.soundtrack.filter((item) => item.id !== target.id);
+      } else {
+        deviceSounds = deviceSounds.filter((item) => item.id !== target.id);
+        project.customSfx = project.customSfx.filter((item) => item.id !== target.id);
+        await persistSoundLibrary();
+      }
+      markDirty();
+      renderSoundtrack();
+      renderSfx();
     });
     $("btnPlayPause").addEventListener("click", () => {
       if (playing) {

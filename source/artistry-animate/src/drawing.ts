@@ -87,6 +87,7 @@ export class DrawingPad {
   editingMouthIndex = -1;
   layers: PasteLayer[] = [];
   selectedLayerId: string | null = null;
+  lockShape = false;
   private layerImages = new Map<string, HTMLImageElement>();
   private layerDrag: { mode: "move" | "resize" | "rotate"; id: string; startX: number; startY: number; orig: PasteLayer; origRotation: number } | null = null;
   onChange: (() => void) | null = null;
@@ -753,6 +754,17 @@ export class DrawingPad {
     return Math.hypot(x - (layer.x + layer.w), y - (layer.y + layer.h)) <= 16;
   }
 
+  layerLockHandle(layer: PasteLayer): { x: number; y: number } {
+    return { x: layer.x + layer.w, y: Math.max(14, layer.y) };
+  }
+
+  private hitLayerLock(x: number, y: number): boolean {
+    const layer = this.selectedLayer();
+    if (!layer) return false;
+    const handle = this.layerLockHandle(layer);
+    return Math.hypot(x - handle.x, y - handle.y) <= 18;
+  }
+
   private drawMouthOverlay(): void {
     const shape = this.selectedMouthShape();
     if (this.mouthRegion && this.showMouthGuide) {
@@ -789,6 +801,31 @@ export class DrawingPad {
       this.view.setLineDash([]);
       this.view.fillStyle = "#1f6feb";
       this.view.fillRect(layer.x + layer.w - 7, layer.y + layer.h - 7, 14, 14);
+      const lock = this.layerLockHandle(layer);
+      this.view.fillStyle = this.lockShape ? "#1f6feb" : "#ffffff";
+      this.view.strokeStyle = "#1f6feb";
+      this.view.lineWidth = 2;
+      this.view.beginPath();
+      this.view.arc(lock.x, lock.y, 13, 0, Math.PI * 2);
+      this.view.fill();
+      this.view.stroke();
+      this.view.strokeStyle = this.lockShape ? "#ffffff" : "#1f6feb";
+      this.view.fillStyle = this.lockShape ? "#ffffff" : "#1f6feb";
+      this.view.lineWidth = 1.6;
+      this.view.beginPath();
+      this.view.roundRect(lock.x - 5, lock.y - 1, 10, 8, 1.5);
+      if (this.lockShape) this.view.fill();
+      else this.view.stroke();
+      this.view.beginPath();
+      this.view.moveTo(lock.x - 3.2, lock.y - 1);
+      this.view.lineTo(lock.x - 3.2, lock.y - 4);
+      this.view.arc(lock.x, lock.y - 4, 3.2, Math.PI, 0);
+      this.view.lineTo(lock.x + 3.2, lock.y - 1);
+      this.view.stroke();
+      this.view.fillStyle = "#1f6feb";
+      this.view.font = "12px sans-serif";
+      this.view.textAlign = "right";
+      this.view.fillText("Lock shape", lock.x - 18, lock.y + 4);
       this.view.restore();
     }
     if (this.lasso.length > 1) {
@@ -840,7 +877,14 @@ export class DrawingPad {
         return;
       }
 
-      if (this.wantsPan(event)) {
+      const p = this.point(event);
+      const selectedForHit = this.selectedLayer();
+      const layerUnderPointer = Boolean(
+        this.hitLayerLock(p.x, p.y) ||
+        (selectedForHit && this.hitLayerResize(selectedForHit, p.x, p.y)) ||
+        this.layerAt(p.x, p.y),
+      );
+      if (this.wantsPan(event) && !layerUnderPointer) {
         this.panning = true;
         this.panLastX = event.clientX;
         this.panLastY = event.clientY;
@@ -849,7 +893,6 @@ export class DrawingPad {
       }
 
       this.activePointerId = event.pointerId;
-      const p = this.point(event);
       if (this.hitMouthRotate(p.x, p.y)) {
         const shape = this.selectedMouthShape();
         this.snapshot();
@@ -862,6 +905,12 @@ export class DrawingPad {
           origRotation: mouthTransformOf(shape ?? undefined).rotation,
         };
         this.drawing = true;
+        return;
+      }
+      if (this.hitLayerLock(p.x, p.y)) {
+        this.lockShape = !this.lockShape;
+        this.paint();
+        this.notify();
         return;
       }
       const selected = this.selectedLayer();
@@ -933,8 +982,18 @@ export class DrawingPad {
               layer.x = this.layerDrag.orig.x + dx;
               layer.y = this.layerDrag.orig.y + dy;
             } else {
-              layer.w = Math.max(16, this.layerDrag.orig.w + dx);
-              layer.h = Math.max(16, this.layerDrag.orig.h + dy);
+              const lock = this.lockShape || event.shiftKey || event.ctrlKey;
+              let w = Math.max(16, this.layerDrag.orig.w + dx);
+              let h = Math.max(16, this.layerDrag.orig.h + dy);
+              if (lock) {
+                const aspect = this.layerDrag.orig.w / Math.max(1, this.layerDrag.orig.h);
+                if (Math.abs(dx) >= Math.abs(dy)) h = Math.max(16, w / aspect);
+                else w = Math.max(16, h * aspect);
+                if (w <= 16) h = Math.max(16, w / aspect);
+                if (h <= 16) w = Math.max(16, h * aspect);
+              }
+              layer.w = w;
+              layer.h = h;
             }
             this.artRevision += 1;
             this.paint();

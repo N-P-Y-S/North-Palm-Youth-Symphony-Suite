@@ -103,6 +103,17 @@ button, .file-btn {
   min-height: 38px;
 }
 button.primary, .file-btn.primary { background: var(--panel); color: var(--ink); border-color: var(--line); }
+.sound-card .save-to-btn { margin-top: 6px; }
+.volume-drag-label {
+  position: fixed;
+  z-index: 40;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: #17324d;
+  color: #fff;
+  font-size: 12px;
+  pointer-events: none;
+}
 button.save-action, .file-btn.save-action {
   background: var(--save-accent);
   color: var(--save-accent-ink);

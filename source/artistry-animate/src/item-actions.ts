@@ -5,7 +5,7 @@ import type { Asset, AssetKind, Clip, Project, Track, Transform } from "./types"
 export type ItemMenuKind = "character" | "prop" | "photo" | "sticker" | "audio" | "text";
 
 export interface ItemMenuAction {
-  id: "edit" | "duplicate" | "replace" | "delete";
+  id: "edit" | "duplicate" | "replace" | "delete" | "add-volume" | "reset-volume";
   label: string;
 }
 
@@ -30,7 +30,16 @@ export function contextMenuActions(kind: ItemMenuKind): ItemMenuAction[] {
       { id: "delete", label: "Delete" },
     ];
   }
-  if (kind === "photo" || kind === "sticker" || kind === "audio") {
+  if (kind === "audio") {
+    return [
+      { id: "duplicate", label: "Duplicate" },
+      { id: "replace", label: "Replace" },
+      { id: "add-volume", label: "Add Volume Keyframe" },
+      { id: "reset-volume", label: "Reset Volume" },
+      { id: "delete", label: "Delete" },
+    ];
+  }
+  if (kind === "photo" || kind === "sticker") {
     return [
       { id: "duplicate", label: "Duplicate" },
       { id: "replace", label: "Replace" },
