@@ -5,6 +5,7 @@ Installable progressive web app for North Palm Youth Symphony. Record donations,
 ## Features
 
 - Home screen with the official NPYS logo, Donation Tracker, Folders, and Settings
+- Pick donor from list on the Donation Tracker screen, loaded from the linked Google Sheet
 - Official letter generator matching the NPYS receipt template, including Victor Fernandez’s handwritten signature
 - Live email template with rich-text copy
 - Google Sheets save/load through a Google Apps Script web app

@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { EMAIL_SUBJECT, copyRich, copyText, emailHtml, emailPlain } from "../lib/email";
+import type { DonorGroup } from "../lib/donors";
 import { downloadBlob, shareBlob } from "../lib/files";
 import { formatCurrency, maskAmountInput } from "../lib/format";
 import { t } from "../lib/i18n";
@@ -14,12 +15,22 @@ import {
   formToSavedRef,
   matchFromRecord,
   postDonation,
+  recordToForm,
+  recordToSavedRef,
   updateDonation,
 } from "../lib/sheets";
 import { playClick, playSave } from "../lib/sounds";
 import { saveLocalDonation, updateLocalDonation } from "../lib/storage";
-import type { DonationForm, GeneratedLetters, Lang, PaymentType, SavedDonationRef } from "../lib/types";
-import { PAYMENT_TYPES } from "../lib/types";
+import type {
+  DonationForm,
+  DonationRecord,
+  GeneratedLetters,
+  Lang,
+  PaymentType,
+  SavedDonationRef,
+} from "../lib/types";
+import { EMPTY_FORM, PAYMENT_TYPES } from "../lib/types";
+import PickDonorCard from "./PickDonorCard";
 
 interface Props {
   lang: Lang;
@@ -51,9 +62,36 @@ export default function TrackerScreen({
   const [letters, setLetters] = useState<GeneratedLetters | null>(null);
   const [copied, setCopied] = useState<"subject" | "body" | null>(null);
   const [dialog, setDialog] = useState<DialogKind>(null);
+  const [selectedDonorKey, setSelectedDonorKey] = useState<string | null>(null);
   const saveLock = useRef(false);
 
   const update = (patch: Partial<DonationForm>) => setForm({ ...form, ...patch });
+
+  const pickDonor = (donor: DonorGroup) => {
+    const latest = donor.latest;
+    setSelectedDonorKey(donor.key);
+    setEditing(null);
+    setForm({
+      ...EMPTY_FORM(),
+      donorName: latest.donorName,
+      address: latest.address,
+      phone: latest.phone,
+      email: latest.email,
+    });
+    toast(t(lang, "donorLoaded"));
+  };
+
+  const clearDonorSelection = () => {
+    setSelectedDonorKey(null);
+    setEditing(null);
+    setForm(EMPTY_FORM());
+  };
+
+  const openPastDonation = (record: DonationRecord) => {
+    setForm(recordToForm(record));
+    setEditing(recordToSavedRef(record));
+    toast(t(lang, "loadedDonation"));
+  };
 
   const subject = EMAIL_SUBJECT;
   const plain = useMemo(() => emailPlain(form.donorName, form.amount), [form.donorName, form.amount]);
@@ -253,6 +291,16 @@ export default function TrackerScreen({
             {t(lang, "editingSaved")}
           </div>
         )}
+        <PickDonorCard
+          lang={lang}
+          sheetUrl={sheetUrl}
+          selectedKey={selectedDonorKey}
+          onSelectDonor={pickDonor}
+          onClear={clearDonorSelection}
+          onOpenDonation={openPastDonation}
+          onNeedSettings={onNeedSettings}
+          toast={toast}
+        />
         <section className="card">
           <h2>{t(lang, "donorInfo")}</h2>
           <div className="field">

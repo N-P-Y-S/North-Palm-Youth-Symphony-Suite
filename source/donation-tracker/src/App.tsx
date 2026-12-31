@@ -15,10 +15,9 @@ import {
   saveTheme,
 } from "./lib/storage";
 import { playClick, preloadSounds, setSoundEnabled } from "./lib/sounds";
-import { recordToSavedRef } from "./lib/sheets";
-import type { DonationForm, Lang, PaymentType, SavedDonationRef, Screen, Theme } from "./lib/types";
-import { EMPTY_FORM, PAYMENT_TYPES } from "./lib/types";
-import { toISODate } from "./lib/format";
+import { recordToForm, recordToSavedRef } from "./lib/sheets";
+import type { DonationForm, Lang, SavedDonationRef, Screen, Theme } from "./lib/types";
+import { EMPTY_FORM } from "./lib/types";
 
 export interface ToastItem {
   id: number;
@@ -98,19 +97,7 @@ export default function App() {
           onBack={() => go("home")}
           onOpenSettings={() => go("settings")}
           onLoadDonation={(record) => {
-            const payment = PAYMENT_TYPES.includes(record.paymentType as PaymentType)
-              ? (record.paymentType as PaymentType)
-              : "Other";
-            setForm({
-              donorName: record.donorName,
-              address: record.address,
-              phone: record.phone,
-              email: record.email,
-              date: toISODate(record.date) || record.date,
-              amount: record.amount,
-              paymentType: payment,
-              description: record.description,
-            });
+            setForm(recordToForm(record));
             setEditing(recordToSavedRef(record));
             go("tracker");
             toast(t(lang, "loadedDonation"));
