@@ -743,6 +743,7 @@ html[data-theme="dark"] .studio-card {
   padding: 4px 8px;
 }
 .play-btn { min-width: 108px; font-size: 17px; font-weight: 700; }
+.frame-step { min-width: 44px; min-height: 44px; font-size: 16px; }
 #timeLabel { font-variant-numeric: tabular-nums; font-weight: 700; min-width: 88px; text-align: center; }
 .pill {
   background: #e8f1ff;

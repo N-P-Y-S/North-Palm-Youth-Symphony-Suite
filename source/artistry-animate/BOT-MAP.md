@@ -57,8 +57,8 @@ Storytime animation studio for Victor and the North Palm Youth Symphony. Users d
 - Drawing Studio: `drawing.ts` `DrawingPad`; opened from `app.ts` `openStudio`. A pasted image stays selectable until it is flattened: tap it to bring back the move and resize handles, including while Move is on. Dragging empty canvas still pans in Move. Resize from the corner handle. Hold Shift or Ctrl to keep the aspect ratio, or tap the Lock shape padlock on the selection.
 - Library, photos, stickers, sounds, soundtrack tabs: `app.ts` `renderLibrary`, `renderStickers`, `renderSfx`, `renderSoundtrack`
 - Voice recording: `app.ts` `bindSoundtrack`
-- Timeline draw and drag: `app.ts` `renderTimeline`, pointer handlers
-- Playback: `app.ts` `play`, `startLiveAudio`
+- Timeline draw and drag: `app.ts` `renderTimeline`, pointer handlers. Volume dots win over trim handles, and a frame-0 dot is inset so it can be grabbed. Zoom shows about 5 seconds fully in and about 50 seconds fully out.
+- Playback: `app.ts` `play`, `startLiveAudio`, `stepFrame`. Left and Right arrows and the frame buttons beside Play move one frame.
 - Lip sync: `lipsync.ts`, `talks-with.ts`
 - Export video/frame/backup: `export.ts`; buttons in `app.ts`
 - Cloud save: `cloud-ui.ts`, `cloud-sync.ts`, `cloud-drive.ts`
@@ -99,7 +99,7 @@ npm run build:publish
 
 - Displayed version: `APP_VERSION` in `src/types.ts`
 - Bump by one on every published update (`v1.14`, `v1.15`, ...). Stay below 2.0 until Victor says otherwise.
-- `package.json` version follows the same number (`1.14.0` for `v1.14`)
+- `package.json` version follows the same number (`1.15.0` for `v1.15`)
 - Project files keep schema `version: 3`. That is not the app version.
 
 ## Known quirks

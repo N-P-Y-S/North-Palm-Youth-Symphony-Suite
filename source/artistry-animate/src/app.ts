@@ -16,7 +16,7 @@ import {
 import { hexToHsv, hsvToHex, paintColorWheel, pickWheelColor } from "./color-wheel";
 import { removeImageBackground } from "./background-remove";
 import { DrawingPad } from "./drawing";
-import { snapThresholdSeconds, timelineDragDeltaSeconds, tracksCompatible } from "./timeline-drag";
+import { snapThresholdSeconds, timelineDragDeltaSeconds, timelineZoomRange, tracksCompatible, volumeDotDrawX } from "./timeline-drag";
 import { clampVolume, resetVolume, upsertVolumeKeyframe, volumeAt, volumeKeysOf } from "./volume";
 import { exportProjectFrame, exportProjectVideo } from "./export";
 import { prepareLibrarySticker, prepareProjectMedia } from "./sticker-media";
@@ -2208,11 +2208,11 @@ export function startApp(): void {
     timeline.title = text;
   }
 
-  function volumeDotPoint(keyT: number, volume: number, x: number, y: number): { x: number; y: number } {
+  function volumeDotPoint(keyT: number, volume: number, x: number, y: number, clipWidth: number, clipDuration: number): { x: number; y: number } {
     const top = y + 8;
     const bottom = y + ROW_H - 8;
     return {
-      x: x + keyT * pxPerSec,
+      x: volumeDotDrawX(x, clipWidth, keyT, clipDuration, pxPerSec),
       y: bottom - (clampVolume(volume) / 1.5) * (bottom - top),
     };
   }
@@ -2224,23 +2224,23 @@ export function startApp(): void {
     ctx.lineWidth = 2;
     ctx.beginPath();
     if (keys.length === 0) {
-      const point = volumeDotPoint(0, 1, x, y);
+      const point = volumeDotPoint(0, 1, x, y, w, clip.duration);
       ctx.moveTo(x + 4, point.y);
       ctx.lineTo(x + w - 4, point.y);
     } else if (keys.length === 1) {
-      const point = volumeDotPoint(keys[0]!.t, keys[0]!.volume, x, y);
+      const point = volumeDotPoint(keys[0]!.t, keys[0]!.volume, x, y, w, clip.duration);
       ctx.moveTo(x + 4, point.y);
       ctx.lineTo(x + w - 4, point.y);
     } else {
       keys.forEach((key, index) => {
-        const point = volumeDotPoint(key.t, key.volume, x, y);
+        const point = volumeDotPoint(key.t, key.volume, x, y, w, clip.duration);
         if (index === 0) ctx.moveTo(point.x, point.y);
         else ctx.lineTo(point.x, point.y);
       });
     }
     ctx.stroke();
     for (const key of keys) {
-      const point = volumeDotPoint(key.t, key.volume, x, y);
+      const point = volumeDotPoint(key.t, key.volume, x, y, w, clip.duration);
       ctx.fillStyle = selectedClipId === clip.id && selectedVolumeT != null && Math.abs(selectedVolumeT - key.t) < 1 / 48 ? "#fff4c2" : "#ffe08a";
       ctx.beginPath();
       ctx.arc(point.x, point.y, 5, 0, Math.PI * 2);
@@ -2265,7 +2265,29 @@ export function startApp(): void {
       : { bg: "#ffffff", alt: "#eef3f8", header: "#17324d", label: "#334155", ink: "#1b2430" };
   }
 
+  function syncTimelineZoom(): void {
+    const slider = input("timelineZoom");
+    const scrollWidth = $("timelineScroll").clientWidth;
+    if (scrollWidth < LABEL_W + 80) return;
+    const visible = scrollWidth - LABEL_W;
+    const range = timelineZoomRange(visible);
+    slider.min = String(range.min);
+    slider.max = String(range.max);
+    const next = Math.min(range.max, Math.max(range.min, Number(slider.value) || pxPerSec));
+    slider.value = String(next);
+    pxPerSec = next;
+  }
+
+  function stepFrame(direction: -1 | 1): void {
+    if (playing) pause();
+    time = clamp(time + direction / project.fps, 0, duration());
+    renderStage();
+    renderTimeline();
+    renderInspector();
+  }
+
   function renderTimeline(): void {
+    syncTimelineZoom();
     const tracks = project.tracks;
     const width = Math.max(900, LABEL_W + duration() * pxPerSec + 80);
     const height = HEADER_H + tracks.length * ROW_H + 8;
@@ -2612,6 +2634,17 @@ export function startApp(): void {
     const index = Math.floor((y - HEADER_H) / ROW_H);
     const track = project.tracks[index] ?? null;
     if (!track) return { clip: null, track: null, edge: "", keyT: null };
+    for (const clip of [...track.clips].reverse()) {
+      if (track.kind !== "voice" && track.kind !== "sfx") continue;
+      const cx = LABEL_W + clip.start * pxPerSec;
+      const cw = Math.max(16, clip.duration * pxPerSec);
+      for (const key of volumeKeysOf(clip)) {
+        const point = volumeDotPoint(key.t, key.volume, cx, HEADER_H + index * ROW_H, cw, clip.duration);
+        if (x >= labelScrollX() && Math.hypot(x - point.x, y - point.y) <= 14) {
+          return { clip, track, edge: "", keyT: key.t };
+        }
+      }
+    }
     if (inLabelColumn(x)) return { clip: null, track, edge: "", keyT: null };
     for (const clip of [...track.clips].reverse()) {
       const cx = LABEL_W + clip.start * pxPerSec;
@@ -2625,8 +2658,8 @@ export function startApp(): void {
       const cw = Math.max(16, clip.duration * pxPerSec);
       if (track.kind === "voice" || track.kind === "sfx") {
         for (const key of volumeKeysOf(clip)) {
-          const point = volumeDotPoint(key.t, key.volume, cx, HEADER_H + index * ROW_H);
-          if (Math.hypot(x - point.x, y - point.y) <= 9) return { clip, track, edge: "", keyT: key.t };
+          const point = volumeDotPoint(key.t, key.volume, cx, HEADER_H + index * ROW_H, cw, clip.duration);
+          if (Math.hypot(x - point.x, y - point.y) <= 14) return { clip, track, edge: "", keyT: key.t };
         }
       } else {
         for (const key of clipKeys(track, clip)) {
@@ -5214,6 +5247,8 @@ export function startApp(): void {
       renderSoundtrack();
       renderSfx();
     });
+    $("btnFrameBack").addEventListener("click", () => stepFrame(-1));
+    $("btnFrameForward").addEventListener("click", () => stepFrame(1));
     $("btnPlayPause").addEventListener("click", () => {
       if (playing) {
         pause();
@@ -5487,6 +5522,11 @@ export function startApp(): void {
       if (event.key === "Escape") closeItemMenu();
       if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
       if (view !== "editor") return;
+      if ((event.key === "ArrowLeft" || event.key === "ArrowRight") && $("drawStudio").classList.contains("hidden")) {
+        event.preventDefault();
+        stepFrame(event.key === "ArrowRight" ? 1 : -1);
+        return;
+      }
       if (!$("drawStudio").classList.contains("hidden")) {
         if (event.code === "Space") {
           event.preventDefault();
