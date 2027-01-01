@@ -1,3 +1,4 @@
+import { normalizeDonationRecord } from "./sheets";
 import type { DonationRecord, Lang, Theme } from "./types";
 
 const KEYS = {
@@ -51,7 +52,7 @@ export function loadLocalDonations(): DonationRecord[] {
     const raw = localStorage.getItem(KEYS.local);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as DonationRecord[];
-    return Array.isArray(parsed) ? parsed : [];
+    return Array.isArray(parsed) ? parsed.map((record) => normalizeDonationRecord(record)) : [];
   } catch {
     return [];
   }

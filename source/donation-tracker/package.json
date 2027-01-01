@@ -1,7 +1,7 @@
 {
   "name": "npys-donation-tracker",
   "private": true,
-  "version": "1.05",
+  "version": "1.06",
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 5173",

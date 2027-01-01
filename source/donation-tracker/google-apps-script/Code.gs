@@ -2,16 +2,44 @@
  * NPYS Donation Tracker - Google Apps Script backend
  * Bound to the Google Sheet "NPYS GROK BOT OFFICE ADMINISTRATOR".
  * Tab: Donation Tracker (falls back to the first tab).
- * Columns A-I:
- * Timestamp | Date | Donor Name | Address | Phone | Email | Amount | Payment Type | Description
+ *
+ * Columns are mapped by header name, so both of these layouts work:
+ * Current: Timestamp | Date | Donor Name | Address | Phone | Email | Amount | Payment Type | Description
+ * Target:  Timestamp | Date | Donor Name | Address | Phone 1 | Phone 2 | Email 1 | Email 2 | Amount | Payment Type | Description
+ * "Phone" / "Email" are treated as Phone 1 / Email 1. Missing Phone 2 / Email 2 columns are skipped.
  *
  * Older copies of the app POST the donation fields with no action and still append a new row.
  * Newer copies can POST action=update to overwrite one existing row. Updates never guess:
  * the original timestamp plus the original donor details must match exactly one row.
  */
 
-var COLUMNS = 9;
 var TAB_NAME = "Donation Tracker";
+
+var HEADER_ALIASES = {
+  timestamp: ["timestamp"],
+  date: ["date"],
+  donorName: ["donor name"],
+  address: ["address"],
+  phone: ["phone 1", "phone"],
+  phone2: ["phone 2"],
+  email: ["email 1", "email"],
+  email2: ["email 2"],
+  amount: ["amount"],
+  paymentType: ["payment type"],
+  description: ["description"]
+};
+
+var FALLBACK_INDEX = {
+  timestamp: 0,
+  date: 1,
+  donorName: 2,
+  address: 3,
+  phone: 4,
+  email: 5,
+  amount: 6,
+  paymentType: 7,
+  description: 8
+};
 
 function getSheet_() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -33,6 +61,10 @@ function trim_(value) {
   return String(value === null || value === undefined ? '' : value).trim();
 }
 
+function normalizeHeader_(value) {
+  return trim_(value).toLowerCase().replace(/\s+/g, ' ');
+}
+
 function normalizeAmount_(value) {
   var raw = trim_(value).replace(/[$,\s]/g, '');
   if (!raw) return '';
@@ -41,18 +73,63 @@ function normalizeAmount_(value) {
   return n.toFixed(2);
 }
 
-function donationFromRow_(rowNumber, r) {
+function headerMap_(sheet) {
+  var lastCol = Math.max(sheet.getLastColumn(), 9);
+  var headers = sheet.getRange(1, 1, 1, lastCol).getDisplayValues()[0];
+  var index = {};
+  var found = 0;
+  for (var key in HEADER_ALIASES) {
+    if (!HEADER_ALIASES.hasOwnProperty(key)) continue;
+    var aliases = HEADER_ALIASES[key];
+    for (var a = 0; a < aliases.length; a++) {
+      var hit = -1;
+      for (var c = 0; c < headers.length; c++) {
+        if (normalizeHeader_(headers[c]) === aliases[a]) {
+          hit = c;
+          break;
+        }
+      }
+      if (hit >= 0) {
+        index[key] = hit;
+        found++;
+        break;
+      }
+    }
+  }
+  if (!found) {
+    for (var fallbackKey in FALLBACK_INDEX) {
+      if (FALLBACK_INDEX.hasOwnProperty(fallbackKey)) index[fallbackKey] = FALLBACK_INDEX[fallbackKey];
+    }
+  }
+  return { index: index, width: lastCol };
+}
+
+function cell_(row, map, key) {
+  var idx = map.index[key];
+  if (idx === undefined || idx < 0 || idx >= row.length) return '';
+  return row[idx];
+}
+
+function donationFromRow_(rowNumber, r, map) {
+  var phone = cell_(r, map, 'phone');
+  var email = cell_(r, map, 'email');
+  var phone2 = cell_(r, map, 'phone2');
+  var email2 = cell_(r, map, 'email2');
   return {
     id: rowNumber,
-    timestamp: toText_(r[0]),
-    date: r[1],
-    donorName: r[2],
-    address: r[3],
-    phone: r[4],
-    email: r[5],
-    amount: r[6],
-    paymentType: r[7],
-    description: r[8]
+    timestamp: toText_(cell_(r, map, 'timestamp')),
+    date: cell_(r, map, 'date'),
+    donorName: cell_(r, map, 'donorName'),
+    address: cell_(r, map, 'address'),
+    phone: phone,
+    phone1: phone,
+    phone2: phone2,
+    email: email,
+    email1: email,
+    email2: email2,
+    amount: cell_(r, map, 'amount'),
+    paymentType: cell_(r, map, 'paymentType'),
+    description: cell_(r, map, 'description')
   };
 }
 
@@ -60,12 +137,13 @@ function readDonationRows_(sheet) {
   var lastRow = sheet.getLastRow();
   var donations = [];
   if (lastRow > 1) {
-    var rows = sheet.getRange(2, 1, lastRow - 1, COLUMNS).getDisplayValues();
+    var map = headerMap_(sheet);
+    var rows = sheet.getRange(2, 1, lastRow - 1, map.width).getDisplayValues();
     for (var i = 0; i < rows.length; i++) {
       var r = rows[i];
       var empty = r.every(function (c) { return c === ''; });
       if (empty) continue;
-      donations.push(donationFromRow_(i + 2, r));
+      donations.push(donationFromRow_(i + 2, r, map));
     }
   }
   return donations;
@@ -99,23 +177,39 @@ function findUniqueMatch_(sheet, match) {
   return { ok: false, code: 'ambiguous', error: 'More than one sheet row matches this donation, so nothing was changed.' };
 }
 
-function donationValues_(data, timestamp) {
-  return [
-    timestamp,
-    data.date || '',
-    data.donorName || '',
-    data.address || '',
-    data.phone || '',
-    data.email || '',
-    data.amount || '',
-    data.paymentType || '',
-    data.description || ''
-  ];
+function fieldValue_(data, key) {
+  if (key === 'phone') return data.phone || data.phone1 || '';
+  if (key === 'email') return data.email || data.email1 || '';
+  return data[key] || '';
+}
+
+function donationRowValues_(sheet, data, timestamp, existingRow) {
+  var map = headerMap_(sheet);
+  var values = existingRow ? existingRow.slice() : [];
+  while (values.length < map.width) values.push('');
+  function set(key, value) {
+    var idx = map.index[key];
+    if (idx === undefined || idx < 0) return;
+    while (values.length <= idx) values.push('');
+    values[idx] = value;
+  }
+  if (timestamp !== null && timestamp !== undefined) set('timestamp', timestamp);
+  set('date', fieldValue_(data, 'date'));
+  set('donorName', fieldValue_(data, 'donorName'));
+  set('address', fieldValue_(data, 'address'));
+  set('phone', fieldValue_(data, 'phone'));
+  set('phone2', fieldValue_(data, 'phone2'));
+  set('email', fieldValue_(data, 'email'));
+  set('email2', fieldValue_(data, 'email2'));
+  set('amount', fieldValue_(data, 'amount'));
+  set('paymentType', fieldValue_(data, 'paymentType'));
+  set('description', fieldValue_(data, 'description'));
+  return values;
 }
 
 function appendDonation_(sheet, data) {
   var timestamp = new Date().toISOString();
-  sheet.appendRow(donationValues_(data, timestamp));
+  sheet.appendRow(donationRowValues_(sheet, data, timestamp, null));
   SpreadsheetApp.flush();
   return { ok: true, row: sheet.getLastRow(), timestamp: timestamp, supportsUpdate: true };
 }
@@ -130,17 +224,11 @@ function updateDonation_(sheet, data) {
   if (!found.ok) return found;
   var row = found.row;
   var timestamp = found.donation.timestamp;
-  // Columns B-I only: keep the original timestamp and leave any extra columns untouched.
-  sheet.getRange(row, 2, 1, COLUMNS - 1).setValues([[
-    data.date || '',
-    data.donorName || '',
-    data.address || '',
-    data.phone || '',
-    data.email || '',
-    data.amount || '',
-    data.paymentType || '',
-    data.description || ''
-  ]]);
+  var map = headerMap_(sheet);
+  // Keep the original timestamp and leave any extra columns untouched.
+  var existing = sheet.getRange(row, 1, 1, map.width).getValues()[0];
+  var values = donationRowValues_(sheet, data, null, existing);
+  sheet.getRange(row, 1, 1, values.length).setValues([values]);
   SpreadsheetApp.flush();
   return {
     ok: true,

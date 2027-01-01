@@ -64,7 +64,7 @@ export default function FoldersScreen({
     const q = query.trim().toLowerCase();
     if (!q) return donations;
     return donations.filter((d) =>
-      [d.donorName, d.amount, d.email, d.phone, d.paymentType, d.description, d.date]
+      [d.donorName, d.amount, d.email, d.email2, d.phone, d.phone2, d.paymentType, d.description, d.date]
         .join(" ")
         .toLowerCase()
         .includes(q),
@@ -147,7 +147,13 @@ export default function FoldersScreen({
                     {t(lang, "phone")}: {d.phone || "—"}
                   </div>
                   <div>
+                    {t(lang, "phone2")}: {d.phone2 || "—"}
+                  </div>
+                  <div>
                     {t(lang, "email")}: {d.email || "—"}
+                  </div>
+                  <div>
+                    {t(lang, "email2")}: {d.email2 || "—"}
                   </div>
                   <div>
                     {t(lang, "payment")}: {d.paymentType || "—"}

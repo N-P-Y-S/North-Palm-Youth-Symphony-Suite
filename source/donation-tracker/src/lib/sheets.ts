@@ -54,6 +54,9 @@ export async function fetchDonations(url: string): Promise<SheetGetResponse> {
   const res = await fetch(url, { method: "GET", redirect: "follow" });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = (await res.json()) as SheetGetResponse;
+  if (Array.isArray(data.donations)) {
+    data.donations = data.donations.map((record) => normalizeDonationRecord(record));
+  }
   return data;
 }
 
@@ -69,15 +72,42 @@ export async function testSheetConnection(url: string): Promise<SheetConnectionR
 }
 
 export function donationPayload(form: DonationForm) {
+  const phone = form.phone.trim();
+  const email = form.email.trim();
+  const phone2 = form.phone2.trim();
+  const email2 = form.email2.trim();
   return {
     date: formatDateMDY(form.date),
     donorName: form.donorName.trim(),
     address: form.address.trim(),
-    phone: form.phone.trim(),
-    email: form.email.trim(),
+    phone,
+    phone1: phone,
+    phone2,
+    email,
+    email1: email,
+    email2,
     amount: formatAmountPlain(form.amount),
     paymentType: form.paymentType,
     description: form.description.trim(),
+  };
+}
+
+/** Accept old Phone/Email payloads and new Phone 1/2, Email 1/2 payloads. */
+export function normalizeDonationRecord(record: DonationRecord): DonationRecord {
+  return {
+    ...record,
+    id: String(record.id ?? ""),
+    timestamp: String(record.timestamp || ""),
+    date: String(record.date || ""),
+    donorName: String(record.donorName || ""),
+    address: String(record.address || ""),
+    phone: String(record.phone1 || record.phone || "").trim(),
+    phone2: String(record.phone2 || "").trim(),
+    email: String(record.email1 || record.email || "").trim(),
+    email2: String(record.email2 || "").trim(),
+    amount: String(record.amount || ""),
+    paymentType: String(record.paymentType || ""),
+    description: String(record.description || ""),
   };
 }
 
@@ -167,7 +197,9 @@ export function findSavedDonation(
       sameAmount(String(d.amount || ""), payload.amount) &&
       String(d.address || "").trim() === payload.address &&
       String(d.phone || "").trim() === payload.phone &&
+      String(d.phone2 || "").trim() === payload.phone2 &&
       String(d.email || "").trim() === payload.email &&
+      String(d.email2 || "").trim() === payload.email2 &&
       String(d.paymentType || "").trim() === payload.paymentType &&
       String(d.description || "").trim() === payload.description
     );
@@ -191,7 +223,9 @@ export function formToRecord(form: DonationForm, timestamp?: string): DonationRe
     donorName: form.donorName.trim(),
     address: form.address.trim(),
     phone: form.phone.trim(),
+    phone2: form.phone2.trim(),
     email: form.email.trim(),
+    email2: form.email2.trim(),
     amount: formatAmountPlain(form.amount),
     paymentType: form.paymentType,
     description: form.description.trim(),
@@ -203,15 +237,18 @@ export function recordToForm(record: DonationRecord): DonationForm {
   const payment = PAYMENT_TYPES.includes(record.paymentType as PaymentType)
     ? (record.paymentType as PaymentType)
     : "Other";
+  const normalized = normalizeDonationRecord(record);
   return {
-    donorName: record.donorName,
-    address: record.address,
-    phone: record.phone,
-    email: record.email,
-    date: toISODate(record.date) || record.date,
-    amount: record.amount,
+    donorName: normalized.donorName,
+    address: normalized.address,
+    phone: normalized.phone,
+    phone2: normalized.phone2 || "",
+    email: normalized.email,
+    email2: normalized.email2 || "",
+    date: toISODate(normalized.date) || normalized.date,
+    amount: normalized.amount,
     paymentType: payment,
-    description: record.description,
+    description: normalized.description,
   };
 }
 
@@ -223,7 +260,9 @@ export function recordToSavedRef(record: DonationRecord): SavedDonationRef {
     amount: String(record.amount || "").trim(),
     address: String(record.address || "").trim(),
     phone: String(record.phone || "").trim(),
+    phone2: String(record.phone2 || "").trim(),
     email: String(record.email || "").trim(),
+    email2: String(record.email2 || "").trim(),
     paymentType: String(record.paymentType || "").trim(),
     description: String(record.description || "").trim(),
     local: record.local,

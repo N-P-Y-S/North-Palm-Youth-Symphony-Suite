@@ -87,7 +87,7 @@ export default function PickDonorCard({
       return donations.length ? t(lang, "donorNoSheetLocal") : t(lang, "donorNoSheet");
     }
     if (donors.length === 0) return t(lang, "noDonors");
-    return `${filtered.length} ${t(lang, "donorsCount")}`;
+    return `${filtered.length} ${t(lang, filtered.length === 1 ? "donorCount" : "donorsCount")}`;
   };
 
   return (
@@ -203,7 +203,15 @@ export default function PickDonorCard({
                 <div className="donation-amount">{formatCurrency(donor.latest.amount)}</div>
               </div>
               <div className="meta">
-                {donor.email ? <span>{donor.email}</span> : donor.phone ? <span>{donor.phone}</span> : null}
+                {donor.email ? (
+                  <span>{donor.email}</span>
+                ) : donor.email2 ? (
+                  <span>{donor.email2}</span>
+                ) : donor.phone ? (
+                  <span>{donor.phone}</span>
+                ) : donor.phone2 ? (
+                  <span>{donor.phone2}</span>
+                ) : null}
                 <span>
                   {t(lang, "lastGift")}: {donor.latest.date || "—"}
                 </span>
@@ -249,7 +257,13 @@ export default function PickDonorCard({
                         {t(lang, "phone")}: {donation.phone || "—"}
                       </div>
                       <div>
+                        {t(lang, "phone2")}: {donation.phone2 || "—"}
+                      </div>
+                      <div>
                         {t(lang, "email")}: {donation.email || "—"}
+                      </div>
+                      <div>
+                        {t(lang, "email2")}: {donation.email2 || "—"}
                       </div>
                       <div>
                         {t(lang, "payment")}: {donation.paymentType || "—"}
