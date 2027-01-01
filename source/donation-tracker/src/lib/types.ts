@@ -7,7 +7,9 @@ export interface DonationForm {
   donorName: string;
   address: string;
   phone: string;
+  phone2: string;
   email: string;
+  email2: string;
   date: string;
   amount: string;
   paymentType: PaymentType;
@@ -21,11 +23,16 @@ export interface DonationRecord {
   donorName: string;
   address: string;
   phone: string;
+  phone2?: string;
   email: string;
+  email2?: string;
   amount: string;
   paymentType: string;
   description: string;
   local?: boolean;
+  /** Present when the sheet script sends Phone 1 / Email 1 under these names. */
+  phone1?: string;
+  email1?: string;
 }
 
 /** Identity of a donation already saved to the sheet or this device. */
@@ -36,7 +43,9 @@ export interface SavedDonationRef {
   amount: string;
   address: string;
   phone: string;
+  phone2: string;
   email: string;
+  email2: string;
   paymentType: string;
   description: string;
   local?: boolean;
@@ -55,7 +64,9 @@ export const EMPTY_FORM = (): DonationForm => ({
   donorName: "",
   address: "",
   phone: "",
+  phone2: "",
   email: "",
+  email2: "",
   date: todayISO(),
   amount: "",
   paymentType: "Wix",

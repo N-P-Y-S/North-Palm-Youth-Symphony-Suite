@@ -6,7 +6,9 @@ export interface DonorGroup {
   key: string;
   displayName: string;
   email: string;
+  email2: string;
   phone: string;
+  phone2: string;
   address: string;
   latest: DonationRecord;
   donations: DonationRecord[];
@@ -40,7 +42,9 @@ export function groupDonors(donations: DonationRecord[]): DonorGroup[] {
       key,
       displayName: displayDonorName(record.donorName) || String(record.donorName || "").trim(),
       email: String(record.email || "").trim(),
+      email2: String(record.email2 || "").trim(),
       phone: String(record.phone || "").trim(),
+      phone2: String(record.phone2 || "").trim(),
       address: String(record.address || "").trim(),
       latest: record,
       donations: [record],
@@ -55,12 +59,14 @@ export function donorMatchesQuery(donor: DonorGroup, query: string): boolean {
   const haystack = [
     donor.displayName,
     donor.email,
+    donor.email2,
     donor.phone,
+    donor.phone2,
     donor.address,
     donor.latest.date,
     donor.latest.amount,
     toISODate(donor.latest.date),
-    ...donor.donations.flatMap((d) => [d.email, d.phone, d.date, d.amount, d.description]),
+    ...donor.donations.flatMap((d) => [d.email, d.email2, d.phone, d.phone2, d.date, d.amount, d.description]),
   ]
     .join(" ")
     .toLowerCase();

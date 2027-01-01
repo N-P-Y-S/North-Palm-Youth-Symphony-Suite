@@ -176,7 +176,7 @@ export default function SettingsScreen({
         </section>
 
         <p className="version" data-testid="version">
-          {t(lang, "version")} v1.05
+          {t(lang, "version")} v1.06
         </p>
       </div>
     </>

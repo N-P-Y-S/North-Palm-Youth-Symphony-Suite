@@ -76,7 +76,9 @@ export default function TrackerScreen({
       donorName: latest.donorName,
       address: latest.address,
       phone: latest.phone,
+      phone2: latest.phone2 || "",
       email: latest.email,
+      email2: latest.email2 || "",
     });
     toast(t(lang, "donorLoaded"));
   };
@@ -335,12 +337,34 @@ export default function TrackerScreen({
             />
           </div>
           <div className="field">
+            <label htmlFor="phone2">{t(lang, "phone2")}</label>
+            <input
+              id="phone2"
+              data-testid="phone2"
+              value={form.phone2}
+              onChange={(e) => update({ phone2: e.target.value })}
+              autoComplete="tel"
+              inputMode="tel"
+            />
+          </div>
+          <div className="field">
             <label htmlFor="email">{t(lang, "email")}</label>
             <input
               id="email"
               data-testid="email"
               value={form.email}
               onChange={(e) => update({ email: e.target.value })}
+              autoComplete="email"
+              inputMode="email"
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="email2">{t(lang, "email2")}</label>
+            <input
+              id="email2"
+              data-testid="email2"
+              value={form.email2}
+              onChange={(e) => update({ email2: e.target.value })}
               autoComplete="email"
               inputMode="email"
             />
