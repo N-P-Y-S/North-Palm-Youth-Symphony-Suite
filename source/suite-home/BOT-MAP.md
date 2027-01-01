@@ -68,10 +68,10 @@ npm run build:root
 `build:root` rebuilds Suite Home and copies the static files to the repository root only. It does not write `donation-tracker/` or `artistry-animate/`.
 
 - UI version format: `v1.XX`
-- `package.json` / `package-lock.json` semver: `1.X.0` (UI `v1.03` = package `1.3.0`)
+- `package.json` / `package-lock.json` semver: `1.X.0` (UI `v1.04` = package `1.4.0`)
 - Bump Suite Home one step per change
-- Current version after this change: **v1.03** (`package.json` `1.3.0`)
-- Donation Tracker tile on this change: **v1.05**
+- Current version after this change: **v1.04** (`package.json` `1.4.0`)
+- Donation Tracker tile on this change: **v1.06**
 
 ## Known quirks
 
